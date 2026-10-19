@@ -14,9 +14,9 @@ ASCAL_WEB_TTL_H         hours a job is kept (6)
 ASCAL_WEB_MAX_TIME      largest search time a user may ask for, s (180)
 ASCAL_WEB_TRUST_PROXY   "1": take the client IP from X-Real-IP / X-Forwarded-For (behind a proxy)
 ASCAL_WEB_EXAMPLES      directory with examples.json and precomputed/<id>/ (deploy/precompute_examples.py)
-ASCAL_WEB_LOG           JSON-lines file where every submission is recorded (unset: no record): the parameters entered,
-                        the client IP and user agent, and the outcome (calibrated or failed, with the reason and the
-                        main figures of the fit). Rejected submissions are recorded too. The image is not kept.
+ASCAL_WEB_LOG           JSON-lines file with one line per upload and per outcome (unset: no record), to see whether
+                        the service is used and working: time, job id, and whether the calibration succeeded or failed
+                        (with the kind of failure). Nothing entered in the form, no client data and no result is kept.
 """
 from __future__ import annotations
 
@@ -107,24 +107,14 @@ def _record(event: str, **fields: Any) -> None:
 
 
 def _outcome(d: Path) -> Dict[str, Any]:
-    """Main figures of a finished job, for the submission log."""
+    """Success or failure of a finished job (with the kind of failure), for the submission log."""
+    if (d / "result.json").exists():
+        return {"outcome": "success"}
     try:
-        res = json.loads((d / "result.json").read_text())
+        kind = json.loads((d / "error.json").read_text()).get("kind")
     except (OSError, ValueError):
-        try:
-            err = json.loads((d / "error.json").read_text())
-        except (OSError, ValueError):
-            err = {"kind": "internal", "message": "unknown error"}
-        return {"outcome": "error", "error_kind": err.get("kind"), "error": err.get("message")}
-    s, m, fr = res.get("summary", {}), res.get("model", {}), res.get("frame", {})
-    acc = (res.get("cascade") or {}).get("accepted") or {}
-    der = m.get("derived") or {}
-    return {"outcome": "success", "n_pairs": s.get("n_pairs"), "median_px": s.get("median_px"),
-            "within_1px": s.get("within_1px"), "n_detections": fr.get("n_detections"),
-            "image": f"{fr.get('width')}x{fr.get('height')}", "fwhm_measured": fr.get("fwhm_measured"),
-            "f_px_rad": m.get("f"), "k": m.get("k"), "tilt_deg": der.get("total_tilt_deg"), "mirror": m.get("mirror"),
-            "hypothesis": {k: acc.get(k) for k in ("disc", "detection", "parity", "margin", "first_prior")} if acc else None,
-            "timings": res.get("timings")}
+        kind = "internal"
+    return {"outcome": "error", "error_kind": kind}
 
 
 def _examples() -> list:
@@ -181,8 +171,7 @@ def _runner() -> None:
         if not ok and not (d / "error.json").exists():
             (d / "error.json").write_text(json.dumps({"kind": "internal", "message": "The calibration process ended unexpectedly."}))
         end = time.time()                          # recorded before the state changes, so a client that sees the
-        _record("finished", id=job_id, name=job["name"], wait_s=round(job["started"] - job["created"], 1),
-                run_s=round(end - job["started"], 1), **_outcome(d))         # result also finds its record
+        _record("finished", id=job_id, **_outcome(d))                       # result also finds its record
         job.update(state="done" if ok else "error", finished=end)
         src = d / job["file"]
         if src.exists():
@@ -256,17 +245,12 @@ async def api_submit(request: Request, image: Optional[UploadFile] = File(None),
                      lat: float = Form(...), lon: float = Form(...), elev: float = Form(0.0), utc: str = Form(...),
                      exposure: Optional[float] = Form(None), max_time: float = Form(40.0), parity: str = Form("auto"),
                      fwhm: str = Form("auto")) -> dict:
-    client = {"ip": _client_ip(request), "user_agent": (request.headers.get("user-agent") or "")[:200]}
-    entered = {"name": Path(image.filename or "").name if image else None, "lat": lat, "lon": lon, "elev": elev,
-               "utc": utc, "exposure": exposure, "max_time": max_time, "parity": parity, "fwhm": fwhm}
     try:
         out = await _submit(request, image, lat, lon, elev, utc, exposure, max_time, parity, fwhm)
     except HTTPException as exc:
-        _record("rejected", status=exc.status_code, reason=exc.detail, **client, **entered)
+        _record("rejected", status=exc.status_code)
         raise
-    with _lock:
-        size = _jobs[out["id"]].get("size_mb")
-    _record("submitted", id=out["id"], size_mb=size, **client, **entered)
+    _record("submitted", id=out["id"])
     return out
 
 
@@ -327,7 +311,7 @@ async def _submit(request, image, lat, lon, elev, utc, exposure, max_time, parit
     with _lock:
         _rate[ip].append(now)
         _jobs[job_id] = {"state": "queued", "created": now, "file": params["file"], "max_time": max_time,
-                         "name": name, "size_mb": round(size / 1e6, 2)}
+                         "name": name}
         _order.append(job_id)
     _queue.put(job_id)
     return {"id": job_id}

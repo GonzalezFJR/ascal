@@ -62,9 +62,9 @@ def test_log_rejected_and_failed(client, tmp_path):
     assert wait(client, job)["state"] == "error"
     ev = records(tmp_path)
     assert [e["event"] for e in ev] == ["rejected", "submitted", "finished"]
-    assert ev[0]["status"] == 422 and ev[0]["lat"] == 95 and ev[0]["ip"]
-    assert ev[1]["id"] == job and ev[1]["name"] == "broken.jpg" and ev[1]["utc"] == base["utc"]
-    assert ev[2]["id"] == job and ev[2]["outcome"] == "error" and ev[2]["error"]
+    assert ev[0]["status"] == 422 and ev[1]["id"] == job == ev[2]["id"]
+    assert ev[2]["outcome"] == "error" and ev[2]["error_kind"]
+    assert all(set(e) <= {"ts", "event", "id", "status", "outcome", "error_kind"} for e in ev)   # nothing else kept
 
 
 @pytest.mark.slow
@@ -82,4 +82,4 @@ def test_upload_job(client, tmp_path):
     for name in ("display.jpg", "calibration.json", "pairs.csv", "panel.png"):
         assert client.get(f"/api/jobs/{job}/{name}").status_code == 200
     fin = [e for e in records(tmp_path) if e["event"] == "finished"]
-    assert fin and fin[-1]["outcome"] == "success" and fin[-1]["n_pairs"] == res["summary"]["n_pairs"]
+    assert fin and fin[-1]["outcome"] == "success"
