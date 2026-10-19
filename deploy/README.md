@@ -33,7 +33,20 @@ that hold the original images (the ZRO frame is in the repository):
 python deploy/precompute_examples.py --sources /path/to/images     # --only zro,dfn to redo some; --thumbs-only
 ```
 
-## Tunnel
+## Submission record
+
+Every upload is recorded in the `ascal-web-log` volume (`/log/submissions.jsonl`, `ASCAL_WEB_LOG`): time, client IP
+and user agent, file name and size, the values entered in the form, and the outcome (calibrated, with the number of
+stars, the median residual, the model and the accepted hypothesis; or failed, with the reason). Submissions rejected
+before running are recorded with the HTTP status and the message. The image is not kept, and the record is not served
+over HTTP. Read it from your own computer through SSH:
+
+```
+python deploy/submissions.py                    # table of all submissions; local copy in ~/.ascal-web/
+python deploy/submissions.py --since 2026-10-20 --html report.html
+```
+
+
 
 A dedicated key that can only open the listening port 127.0.0.1:8790 on the web server:
 

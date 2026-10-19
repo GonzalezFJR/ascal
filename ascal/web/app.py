@@ -14,6 +14,9 @@ ASCAL_WEB_TTL_H         hours a job is kept (6)
 ASCAL_WEB_MAX_TIME      largest search time a user may ask for, s (180)
 ASCAL_WEB_TRUST_PROXY   "1": take the client IP from X-Real-IP / X-Forwarded-For (behind a proxy)
 ASCAL_WEB_EXAMPLES      directory with examples.json and precomputed/<id>/ (deploy/precompute_examples.py)
+ASCAL_WEB_LOG           JSON-lines file where every submission is recorded (unset: no record): the parameters entered,
+                        the client IP and user agent, and the outcome (calibrated or failed, with the reason and the
+                        main figures of the fit). Rejected submissions are recorded too. The image is not kept.
 """
 from __future__ import annotations
 
@@ -29,7 +32,7 @@ import tempfile
 import threading
 import time
 from collections import defaultdict, deque
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, Optional
 
@@ -58,6 +61,7 @@ FWHM = (1.5, 15.0)
 FILES = {"display.jpg": "image/jpeg", "calibration.json": "application/json", "pairs.csv": "text/csv",
          "panel.png": "image/png", "result.json": "application/json"}
 JOB_ID = re.compile(r"^[A-Za-z0-9_-]{16,40}$")
+LOG = Path(os.environ["ASCAL_WEB_LOG"]) if os.environ.get("ASCAL_WEB_LOG") else None
 
 app = FastAPI(title="ascal", version=__version__, docs_url=None, redoc_url=None)
 DATA.mkdir(parents=True, exist_ok=True)
@@ -67,6 +71,7 @@ _queue: "queue.Queue[str]" = queue.Queue()
 _order: deque = deque()                  # ids waiting, for the queue position
 _rate: Dict[str, deque] = defaultdict(deque)
 _lock = threading.Lock()
+_log_lock = threading.Lock()
 
 
 # ---------------------------------------------------------------------- helpers
@@ -85,6 +90,41 @@ def _client_ip(request: Request) -> str:
             if v:
                 return v.split(",")[0].strip()
     return request.client.host if request.client else "?"
+
+
+def _record(event: str, **fields: Any) -> None:
+    """Append one event to the submission log (ASCAL_WEB_LOG). Never raises: the log must not break a job."""
+    if LOG is None:
+        return
+    rec = {"ts": datetime.now(timezone.utc).isoformat(timespec="seconds"), "event": event, **fields}
+    try:
+        with _log_lock:
+            LOG.parent.mkdir(parents=True, exist_ok=True)
+            with open(LOG, "a") as fh:
+                fh.write(json.dumps(rec, default=str, ensure_ascii=False) + "\n")
+    except Exception:
+        pass
+
+
+def _outcome(d: Path) -> Dict[str, Any]:
+    """Main figures of a finished job, for the submission log."""
+    try:
+        res = json.loads((d / "result.json").read_text())
+    except (OSError, ValueError):
+        try:
+            err = json.loads((d / "error.json").read_text())
+        except (OSError, ValueError):
+            err = {"kind": "internal", "message": "unknown error"}
+        return {"outcome": "error", "error_kind": err.get("kind"), "error": err.get("message")}
+    s, m, fr = res.get("summary", {}), res.get("model", {}), res.get("frame", {})
+    acc = (res.get("cascade") or {}).get("accepted") or {}
+    der = m.get("derived") or {}
+    return {"outcome": "success", "n_pairs": s.get("n_pairs"), "median_px": s.get("median_px"),
+            "within_1px": s.get("within_1px"), "n_detections": fr.get("n_detections"),
+            "image": f"{fr.get('width')}x{fr.get('height')}", "fwhm_measured": fr.get("fwhm_measured"),
+            "f_px_rad": m.get("f"), "k": m.get("k"), "tilt_deg": der.get("total_tilt_deg"), "mirror": m.get("mirror"),
+            "hypothesis": {k: acc.get(k) for k in ("disc", "detection", "parity", "margin", "first_prior")} if acc else None,
+            "timings": res.get("timings")}
 
 
 def _examples() -> list:
@@ -140,7 +180,10 @@ def _runner() -> None:
             (d / "error.json").write_text(json.dumps({"kind": "internal", "message": "The job took too long and was stopped."}))
         if not ok and not (d / "error.json").exists():
             (d / "error.json").write_text(json.dumps({"kind": "internal", "message": "The calibration process ended unexpectedly."}))
-        job.update(state="done" if ok else "error", finished=time.time())
+        end = time.time()                          # recorded before the state changes, so a client that sees the
+        _record("finished", id=job_id, name=job["name"], wait_s=round(job["started"] - job["created"], 1),
+                run_s=round(end - job["started"], 1), **_outcome(d))         # result also finds its record
+        job.update(state="done" if ok else "error", finished=end)
         src = d / job["file"]
         if src.exists():
             src.unlink()                           # keep no uploaded image once the job is over
@@ -213,6 +256,21 @@ async def api_submit(request: Request, image: Optional[UploadFile] = File(None),
                      lat: float = Form(...), lon: float = Form(...), elev: float = Form(0.0), utc: str = Form(...),
                      exposure: Optional[float] = Form(None), max_time: float = Form(40.0), parity: str = Form("auto"),
                      fwhm: str = Form("auto")) -> dict:
+    client = {"ip": _client_ip(request), "user_agent": (request.headers.get("user-agent") or "")[:200]}
+    entered = {"name": Path(image.filename or "").name if image else None, "lat": lat, "lon": lon, "elev": elev,
+               "utc": utc, "exposure": exposure, "max_time": max_time, "parity": parity, "fwhm": fwhm}
+    try:
+        out = await _submit(request, image, lat, lon, elev, utc, exposure, max_time, parity, fwhm)
+    except HTTPException as exc:
+        _record("rejected", status=exc.status_code, reason=exc.detail, **client, **entered)
+        raise
+    with _lock:
+        size = _jobs[out["id"]].get("size_mb")
+    _record("submitted", id=out["id"], size_mb=size, **client, **entered)
+    return out
+
+
+async def _submit(request, image, lat, lon, elev, utc, exposure, max_time, parity, fwhm) -> dict:
     _purge()
     if not (-90 <= lat <= 90 and -180 <= lon <= 360 and ELEV[0] <= elev <= ELEV[1]):
         raise HTTPException(422, "Latitude, longitude or elevation out of range.")
@@ -269,7 +327,7 @@ async def api_submit(request: Request, image: Optional[UploadFile] = File(None),
     with _lock:
         _rate[ip].append(now)
         _jobs[job_id] = {"state": "queued", "created": now, "file": params["file"], "max_time": max_time,
-                         "name": name}
+                         "name": name, "size_mb": round(size / 1e6, 2)}
         _order.append(job_id)
     _queue.put(job_id)
     return {"id": job_id}

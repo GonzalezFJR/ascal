@@ -19,6 +19,7 @@ services:
       ASCAL_WEB_MAX_TIME: "180"
     volumes:
       - ascal-web-data:/data
+      - ascal-web-log:/log          # submission record; read it with deploy/submissions.py
     mem_limit: 6g
     cpus: 3
     logging:
@@ -26,3 +27,4 @@ services:
       options: {max-size: "10m", max-file: "3"}
 volumes:
   ascal-web-data:
+  ascal-web-log:
