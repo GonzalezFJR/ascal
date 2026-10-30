@@ -18,7 +18,7 @@ Network, FRIPON), professional site monitors (MMT, ESO Paranal, Liverpool Telesc
 stations of the Allsky network, with images from 0.3 to 77 Mpx, monochrome and colour, JPEG, FITS and camera raw.
 Every one of them is calibrated in less than 40 s on a desktop CPU (median about 10 s).
 
-The method is described in [*Automatic astrometric calibration of low-cost all-sky cameras*](https://arxiv.org/abs/2609.15724) (arXiv:2609.15724; submitted to The Open Journal of Astrophysics). On a Raspberry Pi HQ Camera with a 1.55 mm M12 fisheye lens installed
+The method is described in [*Automatic astrometric calibration of low-cost all-sky cameras*](https://doi.org/10.33232/001c.173392) (The Open Journal of Astrophysics 9, 173392, 2026; arXiv:2609.15724). On a Raspberry Pi HQ Camera with a 1.55 mm M12 fisheye lens installed
 by hand (3.7° off the zenith) it reaches a median residual of 0.5–0.6 px (about 2 arcmin) on nights
 it has never seen, with 76–88 % of the stars within one pixel.
 
@@ -288,12 +288,28 @@ Run the tests with `pytest` (about 50 s; `pytest -m "not slow"` skips the end-to
 
 ## Citing
 
-If you use this software, please cite the paper (reference to be completed on publication) and this
-repository:
+If you use this software, please cite the paper and this repository:
 
 > González Fernández JR, Hermosa Muñoz L, Fernández Alonso M, González Cuesta L. Automatic astrometric
-> calibration of low-cost all-sky cameras. arXiv:2609.15724 (2026), submitted to The Open Journal of Astrophysics.
-> Code: https://github.com/GonzalezFJR/ascal
+> calibration of low-cost all-sky cameras. The Open Journal of Astrophysics 9, 173392 (2026).
+> doi:10.33232/001c.173392, arXiv:2609.15724. Code: https://github.com/GonzalezFJR/ascal
+
+```bibtex
+@article{gonzalezfernandez2026ascal,
+  author  = {Gonz{\'a}lez Fern{\'a}ndez, J. R. and Hermosa Mu{\~n}oz, L. and Fern{\'a}ndez Alonso, M. and
+             Gonz{\'a}lez Cuesta, L.},
+  title   = {Automatic astrometric calibration of low-cost all-sky cameras},
+  journal = {The Open Journal of Astrophysics},
+  volume  = {9},
+  pages   = {173392},
+  year    = {2026},
+  doi     = {10.33232/001c.173392},
+  eprint  = {2609.15724},
+  archivePrefix = {arXiv}
+}
+```
+
+The data and scripts of the paper are at https://doi.org/10.5281/zenodo.23764194.
 
 The camera model follows Kannala & Brandt (2006, IEEE TPAMI 28:1335) for the radial function,
 Ceplecha (1987) and Borovička et al. (1995) for the rotation formulation of all-sky astrometry, and
