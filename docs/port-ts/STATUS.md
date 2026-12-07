@@ -4,6 +4,12 @@ Plan: [`PLAN.md`](PLAN.md). Update this file at the end of every work session.
 
 ## Current phase
 
+**Phase 10 — deployment: prepared, waiting for Xuan** (2026-12-08). [`deploy/static/README.md`](../../deploy/static/README.md)
+describes the build, the copy and the switch; [`deploy/static/nginx-ascal-static.conf`](../../deploy/static/nginx-ascal-static.conf)
+is the `location` block (files served by nginx, `gzip` including `application/wasm`, one-year immutable cache for the
+hashed `assets/`, `no-cache` for `index.html`). The block has not been checked with `nginx -t` (no nginx or Docker
+access on this machine). The public service is untouched.
+
 **Phase 9 — performance and memory: targets met on this machine** (2026-12-07; i5-12400F, Chrome 158, the
 reference laptop of the PLAN, a Ryzen 5 5625U, is not available: Xuan should rerun `bench/smoke.ts` there).
 
@@ -306,6 +312,10 @@ detections and cascade again on the seven largest frames, 77 PASS / 0 FAIL.
 ## Open questions for Xuan
 
 - `git push` from this machine returns 403: Xuan will provide a token later.
+- Phase 10: when to switch the public service to the static build, and where its files go on the EC2 (the block
+  assumes `/var/www/ascal/`).
+- The usage record stops with the static build (the server never sees a job): replace it or not.
+- Rerun `node ts/bench/smoke.ts --bench` on the reference laptop (Ryzen 5 5625U) for the Phase 9 targets.
 - Other camera raw formats (CR2, CR3, ARW, RAF...) if users send them: only the DFN NEF is checked.
 - The reference depends on the CPU (glibc's exp and OpenCV's blur use FMA on AVX2 machines): the dumps should be
   made on a machine with AVX2 + FMA, as this one (i5-12400F).
@@ -368,3 +378,4 @@ Both are harmless and were left as they are (PLAN §0 rule 1):
   with Python's outcome, the examples also in Firefox.
 - 2026-12-07 — Phase 9: lazy Hough, row-wise convolution and max filter, radix medians, pose hit map, parallel tiles in
   the browser; the PLAN targets are met on this machine (12 Mpx 7.3 s, ALPACA 24 s and 1.47 GB, Cardiff 7.8 s); parity 1221 / 0.
+- 2026-12-08 — Phase 10 prepared: `deploy/static/` (README and nginx block); nothing deployed.
