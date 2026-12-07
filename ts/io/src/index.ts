@@ -3,7 +3,7 @@
  */
 
 import { readFits } from "./fits.ts";
-import { toGray } from "./gray.ts";
+import { type Pixels, toGray } from "./gray.ts";
 import { decodeJpeg, isJpeg } from "./jpeg.ts";
 import { decodePng, isPng } from "./png.ts";
 import { decodeRaw } from "./raw.ts";
@@ -12,6 +12,10 @@ import type { FitsTime } from "./time.ts";
 import { kindOf } from "./time.ts";
 
 export { readExif } from "./exif.ts";
+export { readFits } from "./fits.ts";
+export type { Pixels } from "./gray.ts";
+export { encodeJpeg } from "./jpeg.ts";
+export { encodePng } from "./pngenc.ts";
 export { decodeRaw, librawVersion } from "./raw.ts";
 export { frameTime, kindOf, localToUtc } from "./time.ts";
 export { toGray };
@@ -36,14 +40,19 @@ export async function decodeImage(name: string, bytes: Uint8Array): Promise<Deco
     const r = await decodeRaw(bytes);
     return { gray: Float32Array.from(r.data), width: r.width, height: r.height };
   }
-  // OpenCV picks the decoder from the signature, not the extension
-  const px = isJpeg(bytes)
-    ? await decodeJpeg(bytes)
-    : isPng(bytes)
-      ? await decodePng(bytes)
-      : isTiff(bytes)
-        ? await decodeTiff(bytes)
-        : null;
+  const px = await decodePixels(bytes);
   if (!px) throw new Error(`unsupported image format: ${name}`);
   return { gray: toGray(px), width: px.width, height: px.height };
+}
+
+/**
+ * The samples of a JPEG, PNG or TIFF file as cv2.imread(path, IMREAD_UNCHANGED) returns them (RGB order here), or
+ * null for other formats. OpenCV picks the decoder from the signature, not the extension. Used by read_image and
+ * for the colour display image of the web app.
+ */
+export async function decodePixels(bytes: Uint8Array): Promise<Pixels | null> {
+  if (isJpeg(bytes)) return decodeJpeg(bytes);
+  if (isPng(bytes)) return decodePng(bytes);
+  if (isTiff(bytes)) return decodeTiff(bytes);
+  return null;
 }

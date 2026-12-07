@@ -14,3 +14,4 @@ ts/parity/golden-local/
 ts/parity/cases/*.local.json
 ts/parity/report-local.md
 ts/parity/report.local.md
+ts/web/public/examples/

@@ -9,7 +9,12 @@
       "!parity/golden*",
       "!parity/cache",
       "!parity/.venv",
-      "!io/src/wasm"
+      "!io/src/wasm",
+      "!web/public/examples",
+      "!web/src/app.js",
+      "!web/src/app.css",
+      "!web/index.html",
+      "!parity/cases/*.local.json"
     ]
   },
   "formatter": {

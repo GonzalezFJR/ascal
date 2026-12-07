@@ -30,7 +30,7 @@ mkdir -p "$OUT"
 emcc -O3 "$HERE/ascal_jpeg.c" -Ibuild -I"libjpeg-turbo-$VERSION/src" build/libjpeg.a -o "$OUT/jpeg.mjs" \
   -sMODULARIZE=1 -sEXPORT_ES6=1 -sENVIRONMENT=web,worker,node -sALLOW_MEMORY_GROWTH=1 -sMAXIMUM_MEMORY=4GB \
   -sFILESYSTEM=0 -sEXPORTED_RUNTIME_METHODS=HEAPU8,UTF8ToString \
-  -sEXPORTED_FUNCTIONS=_aj_decode,_aj_error,_aj_pixels,_aj_width,_aj_height,_aj_channels,_aj_free,_malloc,_free
+  -sEXPORTED_FUNCTIONS=_aj_decode,_aj_error,_aj_pixels,_aj_width,_aj_height,_aj_channels,_aj_free,_aj_encode,_aj_enc_out,_aj_enc_size,_aj_enc_free,_malloc,_free
 cp "libjpeg-turbo-$VERSION/LICENSE.md" "$OUT/jpeg.LICENSE.md"
 cp "libjpeg-turbo-$VERSION/README.ijg" "$OUT/jpeg.README.ijg"
 echo "built $OUT/jpeg.mjs and jpeg.wasm (libjpeg-turbo $VERSION)"

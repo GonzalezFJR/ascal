@@ -1,0 +1,231 @@
+/**
+ * One calibration job of the web app (port of ascal/web/worker.py main and _display_image): read the file, detect,
+ * calibrate, and produce result.json, the display image, calibration.json, pairs.csv and the summary panel. Runs in
+ * the browser's worker (worker.ts) and in Node (scripts/precompute.ts) with the same code.
+ */
+
+import { VERSION } from "@ascal/core";
+import { CalibrationError, calibrate } from "@ascal/core/calibrate";
+import * as config from "@ascal/core/config";
+import { detectFrame, type Frame } from "@ascal/core/detect/frame";
+import { calibrationPanelSvg, displayImage } from "@ascal/core/panel";
+import { buildResult, calibrationJson, pairsCsv } from "@ascal/core/result";
+import { isoformat, parseIso } from "@ascal/core/time";
+import { decodeImage, decodePixels, encodeJpeg, frameTime } from "@ascal/io";
+
+export interface JobParams {
+  lat: number;
+  lon: number;
+  elev: number;
+  /** exposure start, UTC, "YYYY-MM-DDThh:mm:ss[.f]"; empty: from the file */
+  utc?: string | null;
+  exposure?: number | null;
+  max_time: number;
+  parity: "auto" | "direct" | "mirror";
+  fwhm: "auto" | number;
+}
+
+export interface JobOutput {
+  result: Record<string, unknown>;
+  /** display.jpg */
+  display: Uint8Array;
+  calibration: string;
+  pairs: string;
+  /** panel.svg (the frame embedded as a JPEG data URL) */
+  panel: string;
+}
+
+export class JobError extends Error {
+  kind: "calibration" | "input" | "internal";
+  constructor(kind: "calibration" | "input" | "internal", message: string) {
+    super(message);
+    this.kind = kind;
+  }
+}
+
+const RASTER = [".jpg", ".jpeg", ".png", ".tif", ".tiff", ".bmp", ".webp"];
+const round2 = (v: number) => Math.round(v * 100) / 100;
+
+function base64(bytes: Uint8Array): string {
+  let s = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(s);
+}
+
+/** Percentiles of a sample (sorted copy, linear interpolation): only for display stretches. */
+function percentiles(values: ArrayLike<number>, qs: number[]): number[] {
+  const s = Float64Array.from(values).sort();
+  return qs.map((q) => {
+    const v = (s.length - 1) * (q / 100);
+    const i = Math.floor(v);
+    return i + 1 < s.length ? s[i] + (s[i + 1] - s[i]) * (v - i) : s[i];
+  });
+}
+
+/** Box (area) reduction of an 8-bit image by a factor k < 1. */
+function shrink(px: Uint8Array, w: number, h: number, ch: number, k: number) {
+  const W = Math.max(1, Math.round(w * k));
+  const H = Math.max(1, Math.round(h * k));
+  const out = new Uint8Array(W * H * ch);
+  const sum = new Float64Array(W * ch);
+  const cnt = new Float64Array(W);
+  for (let Y = 0; Y < H; Y++) {
+    sum.fill(0);
+    cnt.fill(0);
+    const y0 = Math.floor((Y * h) / H);
+    const y1 = Math.max(y0 + 1, Math.floor(((Y + 1) * h) / H));
+    for (let y = y0; y < y1; y++) {
+      for (let X = 0; X < W; X++) {
+        const x0 = Math.floor((X * w) / W);
+        const x1 = Math.max(x0 + 1, Math.floor(((X + 1) * w) / W));
+        for (let x = x0; x < x1; x++) {
+          for (let c = 0; c < ch; c++) sum[X * ch + c] += px[(y * w + x) * ch + c];
+          cnt[X]++;
+        }
+      }
+    }
+    for (let X = 0; X < W; X++)
+      for (let c = 0; c < ch; c++) out[(Y * W + X) * ch + c] = Math.round(sum[X * ch + c] / cnt[X]);
+  }
+  return { data: out, width: W, height: H };
+}
+
+/**
+ * _display_image: colour JPEG/PNG/TIFF kept in colour (16-bit stretched), dark 8-bit frames gently stretched,
+ * everything else (FITS, raw) a stretched grey plane; at most displayPx on the long side. Returns JPEG bytes and the
+ * scale.
+ */
+export async function displayJpeg(
+  name: string,
+  bytes: Uint8Array,
+  gray: Float32Array,
+  w: number,
+  h: number,
+  displayPx: number,
+): Promise<{ jpeg: Uint8Array; scale: number }> {
+  let img: Uint8Array | null = null;
+  let ch: 1 | 3 = 1;
+  const lower = name.toLowerCase();
+  if (RASTER.some((s) => lower.endsWith(s))) {
+    const px = await decodePixels(bytes).catch(() => null);
+    if (px && px.width === w && px.height === h) {
+      const n = w * h;
+      const c = px.channels;
+      ch = c >= 3 ? 3 : 1;
+      const take = (i: number, k: number) => px.data[i * c + (ch === 1 ? 0 : k)];
+      if (px.data instanceof Uint8Array) {
+        img = new Uint8Array(n * ch);
+        for (let i = 0; i < n; i++) for (let k = 0; k < ch; k++) img[i * ch + k] = take(i, k);
+      } else {
+        // 16-bit or float: stretch between the 1st and 99.8th percentiles with a 0.7 gamma
+        const sample: number[] = [];
+        for (let y = 0; y < h; y += 4)
+          for (let x = 0; x < w; x += 4) for (let k = 0; k < ch; k++) sample.push(take(y * w + x, k));
+        const [lo, hi] = percentiles(sample, [1.0, 99.8]);
+        const den = Math.max(hi - lo, 1e-6);
+        img = new Uint8Array(n * ch);
+        for (let i = 0; i < n; i++)
+          for (let k = 0; k < ch; k++)
+            img[i * ch + k] = Math.trunc(Math.min(1, Math.max(0, (take(i, k) - lo) / den)) ** 0.7 * 255);
+      }
+      // gentle common stretch of dark 8-bit frames (most all-sky JPEGs are dark); colours are kept
+      const lum: number[] = [];
+      for (let y = 0; y < h; y += 4) {
+        for (let x = 0; x < w; x += 4) {
+          const i = y * w + x;
+          let s = 0;
+          for (let k = 0; k < ch; k++) s += img[i * ch + k];
+          lum.push(s / ch);
+        }
+      }
+      const [lo, hi] = percentiles(lum, [0.5, 99.8]);
+      if (hi < 235 && hi - lo > 5) {
+        for (let i = 0; i < img.length; i++)
+          img[i] = Math.trunc(Math.min(1, Math.max(0, (img[i] - lo) / (hi - lo))) ** 0.8 * 255);
+      }
+    }
+  }
+  if (!img) {
+    ch = 1;
+    const sample: number[] = [];
+    for (let y = 0; y < h; y += 4) for (let x = 0; x < w; x += 4) sample.push(gray[y * w + x]);
+    const [lo, hi] = percentiles(sample, [1.0, 99.7]);
+    const den = Math.max(hi - lo, 1e-6);
+    img = new Uint8Array(w * h);
+    for (let i = 0; i < img.length; i++)
+      img[i] = Math.trunc(Math.min(1, Math.max(0, (gray[i] - lo) / den)) ** 0.6 * 255);
+  }
+  const k = Math.min(1.0, displayPx / Math.max(w, h));
+  let out = { data: img, width: w, height: h };
+  if (k < 1.0) out = shrink(img, w, h, ch, k);
+  return { jpeg: await encodeJpeg(out.data, out.width, out.height, ch, 90), scale: k };
+}
+
+export interface JobOptions {
+  /** long side of the display image (ASCAL_WEB_DISPLAY_PX, 4096) */
+  displayPx?: number;
+}
+
+/** worker.main: the whole job. Progress lines go to `log`; errors are JobError with Python's kinds. */
+export async function runJob(
+  name: string,
+  bytes: Uint8Array,
+  params: JobParams,
+  log: (line: string) => void,
+  opts: JobOptions = {},
+): Promise<JobOutput> {
+  const t0 = performance.now();
+  try {
+    log(`ascal ${VERSION}: reading ${name} and detecting stars`);
+    let img: Awaited<ReturnType<typeof decodeImage>>;
+    try {
+      img = await decodeImage(name, bytes);
+    } catch (e) {
+      throw new JobError("input", (e as Error).message);
+    }
+    const site = { lat: params.lat, lon: params.lon, elev: params.elev ?? 0.0 };
+    const time = params.utc ? parseIso(`${params.utc}+00:00`) : undefined;
+    let ft: ReturnType<typeof frameTime>;
+    try {
+      ft = frameTime(name, bytes, { time, exposure_s: params.exposure ?? undefined, fits: img.fits });
+    } catch (e) {
+      throw new JobError("input", (e as Error).message);
+    }
+    const opt = { max_time: params.max_time || 40.0, parity: params.parity || "auto" } as const;
+    const [frame, result, tDet] = config.options(opt, () => {
+      const det = detectFrame(img.gray, img.width, img.height, { fwhm: params.fwhm });
+      const fr: Frame = { ...det, name, utc: ft.utc, exposure_s: ft.exposure_s };
+      const td = (performance.now() - t0) / 1000;
+      log(`searching the camera pose (${fr.detections.x.length} detections, ${td.toFixed(1)} s)`);
+      // budget for the search, detection excluded
+      const res = calibrate([fr], site, { log, maxTime: opt.max_time });
+      return [fr, res, td] as const;
+    });
+    const tCal = (performance.now() - t0) / 1000 - tDet;
+    log("preparing the layers and figures");
+    const disp = await displayJpeg(
+      name,
+      bytes,
+      frame.gray as Float32Array,
+      frame.width,
+      frame.height,
+      opts.displayPx ?? 4096,
+    );
+    const timings = { detection_s: round2(tDet), calibration_s: round2(tCal), total_s: round2(tDet + tCal) };
+    const out = buildResult(frame, result, site, timings);
+    out.display_scale = disp.scale;
+    out.original_name = name;
+    const di = displayImage(frame.gray as Float32Array, frame.width, frame.height);
+    const thumbJpeg = await encodeJpeg(di.data, di.width, di.height, 1, 85);
+    const panel = calibrationPanelSvg(frame, result, site, {
+      imageHref: `data:image/jpeg;base64,${base64(thumbJpeg)}`,
+      title: `${name}   ${isoformat(frame.utc).slice(0, 19).replace("T", " ")} UTC`,
+    });
+    log(`done in ${((performance.now() - t0) / 1000).toFixed(1)} s`);
+    return { result: out, display: disp.jpeg, calibration: calibrationJson(result.model), pairs: pairsCsv(out), panel };
+  } catch (e) {
+    if (e instanceof JobError) throw e;
+    if (e instanceof CalibrationError) throw new JobError("calibration", e.message);
+    throw new JobError("internal", (e as Error)?.stack ?? String(e));
+  }
+}

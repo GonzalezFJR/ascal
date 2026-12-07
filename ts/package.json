@@ -6,7 +6,8 @@
   "workspaces": [
     "core",
     "io",
-    "parity"
+    "parity",
+    "web"
   ],
   "engines": {
     "node": ">=24"
@@ -15,16 +16,20 @@
     "gen": "node core/scripts/gen-data.ts",
     "pretest": "npm run gen",
     "test": "vitest run",
-    "typecheck": "npm run gen && tsc -p tsconfig.json --noEmit",
+    "typecheck": "npm run gen && tsc -p tsconfig.json --noEmit && tsc -p web/tsconfig.json --noEmit",
     "lint": "biome check .",
     "format": "biome format --write .",
     "parity": "npm run gen && node parity/src/compare.ts",
-    "parity:all": "npm run gen && node parity/src/compare.ts --all --report parity/report.md"
+    "parity:all": "npm run gen && node parity/src/compare.ts --all --report parity/report.md",
+    "web:dev": "npm run gen && npm --workspace web run dev",
+    "web:build": "npm run gen && npm --workspace web run build"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.10",
     "@types/node": "26.6.11",
+    "playwright-core": "^1.65.2",
     "typescript": "7.0.2",
+    "vite": "8.4.1",
     "vitest": "5.1.2"
   }
 }

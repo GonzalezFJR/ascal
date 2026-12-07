@@ -11,5 +11,9 @@ export interface JpegModule {
   _aj_height(): number;
   _aj_channels(): number;
   _aj_free(): void;
+  _aj_encode(ptr: number, width: number, height: number, channels: number, quality: number): number;
+  _aj_enc_out(): number;
+  _aj_enc_size(): number;
+  _aj_enc_free(): void;
 }
 export default function createModule(moduleArg?: object): Promise<JpegModule>;
