@@ -2,12 +2,16 @@
  * Stage comparators (PLAN.md §4.2). Each one feeds the TS stage with the Python inputs recorded in the dumps and
  * compares the outputs against the tolerance of its row.
  */
+
+import { readFileSync } from "node:fs";
+import { basename, join, resolve } from "node:path";
 import { skyStars } from "@ascal/core/catalog";
 import * as config from "@ascal/core/config";
 import { fit } from "@ascal/core/fit";
 import { CameraModel } from "@ascal/core/model";
-import { parseIso } from "@ascal/core/time";
-import { dump, events, type Frame, f64 } from "./golden.ts";
+import { isoformat, parseIso } from "@ascal/core/time";
+import { decodeImage, frameTime, readExif } from "@ascal/io";
+import { dump, events, type Frame, f64, PARITY_DIR, sha256 } from "./golden.ts";
 import { type Row, row } from "./report.ts";
 import { fmt, maxAbsDiff, maxAngDiff, sameInts } from "./util.ts";
 
@@ -43,7 +47,67 @@ function nextafter(v: number, dir: 1 | -1): number {
 
 export type Stage = (frame: Frame) => Row[] | Promise<Row[]>;
 
+/** The input file of a frame (paths in the case files are relative to parity/cases/). */
+function inputFile(frame: Frame): { name: string; bytes: Uint8Array } {
+  const c = dump<any>(frame, "input").case;
+  const path = resolve(join(PARITY_DIR, "cases"), c.file);
+  return { name: basename(path), bytes: new Uint8Array(readFileSync(path)) };
+}
+
 export const STAGES: Record<string, Stage> = {
+  /** read_image: the float32 luminance plane, bit-identical (sha256). */
+  async decode(frame) {
+    const { name, bytes } = inputFile(frame);
+    const t0 = performance.now();
+    const img = await decodeImage(name, bytes);
+    const ms = performance.now() - t0;
+    const ref = events(frame, "decode", "read_image")[0].out.plane;
+    const h = sha256(img.gray);
+    const ok = h === ref.sha256 && img.height === ref.shape[0] && img.width === ref.shape[1];
+    return [
+      row(
+        "decode",
+        frame.id,
+        ok,
+        `${img.width} x ${img.height}; sha256 ${ok ? "identical" : `${h.slice(0, 12)} vs ${ref.sha256.slice(0, 12)}`}; ${ms.toFixed(0)} ms`,
+      ),
+    ];
+  },
+
+  /** read_exif and frame_time: identical values. */
+  time(frame) {
+    const { name, bytes } = inputFile(frame);
+    const rows: Row[] = [];
+    let bad = 0;
+    const exifCalls = events(frame, "time", "read_exif");
+    const e = readExif(bytes);
+    for (const c of exifCalls) {
+      const o = c.out ?? {};
+      if ((e.exposure_s ?? null) !== (o.exposure_s ?? null)) bad++;
+      if ((e.iso ?? null) !== (o.iso ?? null)) bad++;
+      if ((e.datetime === undefined ? null : isoformat(e.datetime)) !== (o.datetime ?? null)) bad++;
+    }
+    const ft = events(frame, "time", "frame_time");
+    for (const c of ft) {
+      const a = c.args;
+      const r = frameTime(name, bytes, {
+        time: a.time ? parseIso(a.time) : undefined,
+        tz: a.tz ?? undefined,
+        exposure_s: a.exposure_s ?? undefined,
+      });
+      if (isoformat(r.utc) !== c.out.utc || r.exposure_s !== c.out.exposure_s) bad++;
+    }
+    rows.push(
+      row(
+        "time",
+        frame.id,
+        bad === 0,
+        `${exifCalls.length} read_exif, ${ft.length} frame_time calls; ${bad} differences`,
+      ),
+    );
+    return rows;
+  },
+
   /** Harness check: every dump of the frame can be read. */
   noop(frame) {
     const names = ["input", "calls", "decode", "time", "disc", "fwhm", "background", "detections", "catalog"];

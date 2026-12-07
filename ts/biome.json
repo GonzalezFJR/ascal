@@ -8,7 +8,8 @@
       "!**/*.generated.*",
       "!parity/golden*",
       "!parity/cache",
-      "!parity/.venv"
+      "!parity/.venv",
+      "!io/src/wasm"
     ]
   },
   "formatter": {

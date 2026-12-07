@@ -72,3 +72,48 @@ export function isoformat(t: Instant): string {
 export function addSeconds(t: Instant, s: number): Instant {
   return t + rint(s * 1e6);
 }
+
+const DATE_EXT = /^(\d{4})-(\d{2})-(\d{2})/;
+const DATE_BASIC = /^(\d{4})(\d{2})(\d{2})/;
+const TIME_EXT = /^(\d{2})(?::(\d{2})(?::(\d{2})(?:[.,](\d+))?)?)?/;
+const TIME_BASIC = /^(\d{2})(?:(\d{2})(?:(\d{2})(?:[.,](\d+))?)?)?/;
+const TZ = /^(?:Z|([+-])(\d{2})(?::?(\d{2})(?::?(\d{2})(?:[.,](\d+))?)?)?)$/;
+
+/**
+ * Python 3.12 datetime.fromisoformat for the forms FITS headers and forms use: YYYY-MM-DD or YYYYMMDD, then
+ * optionally any single separator and HH[:MM[:SS[.f]]] (or HHMMSS), then optionally Z or an offset. Fractions beyond
+ * microseconds are truncated. Returns the instant (naive times as if UTC) and whether an offset was given.
+ */
+export function fromIsoformat(s: string): { t: Instant; aware: boolean } {
+  const bad = () => new Error(`Invalid isoformat string: '${s}'`);
+  const ext = s.length >= 7 && s[4] === "-";
+  const dm = (ext ? DATE_EXT : DATE_BASIC).exec(s);
+  if (!dm) throw bad();
+  let rest = s.slice(dm[0].length);
+  const f: Fields = { year: +dm[1], month: +dm[2], day: +dm[3], hour: 0, minute: 0, second: 0, microsecond: 0 };
+  let offset = 0;
+  let aware = false;
+  if (rest.length) {
+    rest = rest.slice(1); // any single separator
+    const tm = (rest.includes(":") || !/^\d{4,}/.test(rest) ? TIME_EXT : TIME_BASIC).exec(rest);
+    if (!tm) throw bad();
+    f.hour = +tm[1];
+    f.minute = tm[2] ? +tm[2] : 0;
+    f.second = tm[3] ? +tm[3] : 0;
+    f.microsecond = tm[4] ? Number(tm[4].slice(0, 6).padEnd(6, "0")) : 0;
+    rest = rest.slice(tm[0].length);
+    if (rest.length) {
+      const z = TZ.exec(rest);
+      if (!z) throw bad();
+      aware = true;
+      if (z[1]) {
+        const sign = z[1] === "-" ? -1 : 1;
+        offset = sign * ((+z[2] * 60 + (z[3] ? +z[3] : 0)) * 60 + (z[4] ? +z[4] : 0)) * 1_000_000;
+      }
+    }
+  }
+  const dim = f.month >= 1 && f.month <= 12 ? new Date(Date.UTC(f.year, f.month, 0)).getUTCDate() : 0;
+  if (f.year < 1 || !dim || f.day < 1 || f.day > dim) throw new Error("day is out of range for month");
+  if (f.hour > 23 || f.minute > 59 || f.second > 59) throw new Error("hour must be in 0..23");
+  return { t: fromFields(f) - offset, aware };
+}

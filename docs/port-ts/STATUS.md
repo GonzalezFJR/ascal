@@ -4,7 +4,8 @@ Plan: [`PLAN.md`](PLAN.md). Update this file at the end of every work session.
 
 ## Current phase
 
-**Phase 4 — input (next).** Phases 0–3 are done for the 3 committed examples. The test-set part of Phase 0 is
+**Phase 4 — input: done on the examples and on synthetic files; real raw frames and the test set pending.**
+Phases 0–3 are done for the 3 committed examples. Next: Phase 5 (detection). The test-set part of Phase 0 is
 pending: the test set is not on the machine used on 2026-12-07 (see below). The Phase 3 exit criterion (TRF on every
 `refine.json` fit) passes with a redefined tolerance that needs Xuan's approval (see "Fit tolerance").
 
@@ -66,6 +67,8 @@ from `ts/parity/unit/make_unit.py`).
 | model | PASS | pending | dict round trip identical; derived values ≤ 2.3e-13; unit grid ≤ 1e-8 px on 10 models (mirror, decentering, tilt, 3 radial terms) |
 | calibration.json | PASS | — | TS writes the bytes of Python's `json.dumps(indent=1)` (`pyjson.ts`); only derived values may differ in the last bit |
 | fit (TRF) | PASS (tolerance pending approval) | pending | 99 fits of `refine`/`robust_fit`: max 2.4e-4 px, all within max(1e-5, 4 × noise), max d/noise 2.43; nfev ±1 |
+| decode | PASS (JPEG, sha256 of the float32 plane) | pending | see "Input" below for the other formats |
+| time | PASS | pending | every `read_exif` and `frame_time` call of the run |
 
 Numerical primitives (`npm test`, expected values from `make_unit.py`, synthetic inputs):
 
@@ -78,6 +81,34 @@ Numerical primitives (`npm test`, expected values from `make_unit.py`, synthetic
 | B-spline prefilter (reflect) and photutils' zoom interpolator (`grid_mode`, crop, clip) | `numeric/ndimage.ts` | coefficients ≤ 1e-12; output identical (float32) |
 | Background2D mesh IDW fill (`ShepardIDWInterpolator`, 10 neighbours) | `numeric/idw.ts` | identical |
 | `curve_fit` (MINPACK `lmdif`) on 60 synthetic star cut-outs | `numeric/lm.ts` | same outcome and acceptance; accepted fits ≤ 1e-6 relative, nfev ±1 |
+
+### Input (Phase 4)
+
+`ts/io`, tested by `npm test` against `ts/parity/unit/make_io.py` (71 synthetic files in `ts/parity/unit/files/`,
+170 KB, committed). Every case is bit-identical (sha256 of the float32 plane, or equal values):
+
+| Input | File | Cases | Notes |
+|---|---|---|---|
+| JPEG | `jpeg.ts` + `wasm/jpeg.wasm` | 4:2:0, 4:2:2, 4:4:4, progressive, restart markers, grey | libjpeg-turbo 3.1.2 (OpenCV 5.0.0.93's), no SIMD, built by `vendor/libjpeg-turbo/build.sh` |
+| PNG | `png.ts` | 1/4/8/16-bit grey, 8/16-bit RGB and RGBA, grey+alpha, palette, tRNS, Adam7 | OpenCV's channel layout (tRNS → 4 channels) |
+| TIFF | `tiff.ts` | 8/16-bit grey and RGB, 8-bit RGBA, float32 grey; none/LZW/Deflate/PackBits; predictor 2 (LZW) | tiled files are decoded but no test file has tiles yet. Subset: palette, MinIsWhite, bi-level, separate planes, JPEG compression and orientations other than top-left fail with an explicit error. 8-bit RGBA is premultiplied as libtiff's RGBA interface does |
+| FITS | `fits.ts` | BITPIX 8/16/32/−32/−64, BZERO/BSCALE, unsigned 16-bit, BLANK, NaN, colour cubes, first HDU without data, `.gz` | astropy's scaled dtypes (float32 for BITPIX 8/16) |
+| Camera raw | `raw.ts` + `wasm/raw.wasm` | 9 synthetic DNGs: 4 CFA patterns, black/white levels with AsShotNeutral, 12-bit packed, orientations 3 and 6, odd size | LibRaw 0.22.1 (byte-identical to rawpy 0.27.1's bundled copy) with rawpy's exact parameters, built by `vendor/libraw/build.sh`. Also checked by hand: a 65 536-value ramp (the whole 16-bit gamma curve) and all 8 orientations are identical. **No real camera file yet** |
+| EXIF | `exif.ts` | JPEG APP1, PNG eXIf, TIFF IFD0; IFD0 fallbacks; bad dates; rationals; strings | Pillow 12's semantics, Python's try-block order |
+| time | `time.ts` | file-name timestamps, EXIF, FITS DATE-OBS (+TIME-OBS), explicit times, IANA zones (DST gap and overlap in Madrid and New York, Kolkata, Chatham) | zoneinfo's `fold=0` via `Intl` |
+
+Notes:
+
+- Both wasm codecs build with Emscripten 7.0.3, either in Docker (the default, as PLAN §5.1 says) or with a local
+  emsdk (`EMSDK=~/.local/emsdk`; the libjpeg-turbo build also needs `cmake` on `PATH`). This machine's user cannot
+  use Docker, so the committed `.wasm` files come from the local emsdk.
+- The LibRaw build follows rawpy's Linux wheel (zlib, X3F tools, Raspberry Pi support) without OpenMP, LCMS and
+  JasPer, which do not change this output, and without libjpeg: lossy DNG and old Kodak JPEG raws fail with an
+  error where rawpy would read them. rawpy opens a path (`open_file`); the port opens the bytes (`open_buffer`).
+- astrotools' LibRaw build (PLAN §5.1) was not on this machine; the wrapper (`vendor/libraw/ascal_raw.cpp`) was
+  written from rawpy's `Params` and `apply_params`, error checks included (`error_count`).
+- The PLAN's test frame for raw (DFN NEF) and other real raw formats (CR2, CR3, ARW, RAF, ORF, RW2) are needed to
+  close the raw row: run `ASCAL_BENCH_DIR=... ts/parity/make_golden_all.sh` and the decode stage on the laptop.
 
 ### Fit tolerance
 
@@ -92,6 +123,8 @@ d/noise ≤ 2.43; the largest difference is 2.4e-4 px, 600 times below the end-t
 ## Open questions for Xuan
 
 - The test set must be run on the laptop (see above).
+- Real camera raw files (the DFN NEF and any other format the users send) to close the raw decode row.
+- `git push` from this machine returns 403: a token is needed.
 - Approve the fit tolerance `max(1e-5 px, 4 × noise)` instead of a flat 1e-5 px (see "Fit tolerance").
 
 ## Notes from Phase 3 (things the plan got wrong or did not say)
@@ -131,3 +164,5 @@ Both are harmless and were left as they are (PLAN §0 rule 1):
 - 2026-12-07 — Phase 3: TRF least squares (`lsq.ts`, `linalg.ts`, `fit.ts`), MINPACK `lmdif` (`lm.ts`), cKDTree
   (`kdtree.ts`), astropy sigma clip and numpy reductions (`stats.ts`), ndimage filters and spline zoom
   (`ndimage.ts`), Shepard IDW (`idw.ts`). Everything except the two fitters is bit-identical on the unit cases.
+- 2026-12-07 — Phase 4: `ts/io` (JPEG wasm, PNG, TIFF subset, FITS, LibRaw wasm, EXIF, time). Bit-identical on
+  71 synthetic files and on the decode and time stages of the 3 examples.
