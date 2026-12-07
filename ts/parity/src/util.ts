@@ -34,3 +34,21 @@ export function sameInts(a: ArrayLike<number>, b: ArrayLike<number>): boolean {
 }
 
 export const fmt = (v: number) => (v === 0 ? "0" : v.toExponential(1));
+
+/** Bit-identity of a float32 result with a dumped array (inline list or cache descriptor), NaN equal to NaN. */
+export function sameF32(
+  a: Float32Array,
+  ref: unknown,
+  sha: (v: ArrayBufferView) => string,
+  inline: (v: unknown) => Float64Array,
+): { ok: boolean; diff: number } {
+  if (ref && typeof ref === "object" && "__array__" in (ref as object)) {
+    const r = ref as { sha256: string; cache: string };
+    if (sha(a) === r.sha256) return { ok: true, diff: 0 };
+    return { ok: false, diff: maxAbsDiff(a, inline(ref)) };
+  }
+  const e = Float32Array.from(inline(ref));
+  let ok = e.length === a.length;
+  for (let i = 0; ok && i < a.length; i++) if (!Object.is(a[i], e[i])) ok = false;
+  return { ok, diff: ok ? 0 : maxAbsDiff(a, e) };
+}

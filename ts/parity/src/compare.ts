@@ -31,6 +31,7 @@ for (const fr of frames()) {
   if (wanted && !wanted.has(fr.id)) continue;
   for (const s of stageNames) {
     const t0 = performance.now();
+    const before = rows.length;
     try {
       rows.push(...(await STAGES[s](fr)));
     } catch (e) {
@@ -41,10 +42,9 @@ for (const fr of frames()) {
         detail: `exception: ${(e as Error).stack?.split("\n").slice(0, 3).join(" ")}`,
       });
     }
-    const last = rows[rows.length - 1];
-    console.log(
-      `${last.status.padEnd(4)} ${s.padEnd(12)} ${fr.id.padEnd(16)} ${last.detail.slice(0, 140)} (${((performance.now() - t0) / 1000).toFixed(1)} s)`,
-    );
+    const secs = ((performance.now() - t0) / 1000).toFixed(1);
+    for (const r of rows.slice(before))
+      console.log(`${r.status.padEnd(4)} ${s.padEnd(12)} ${fr.id.padEnd(16)} ${r.detail.slice(0, 140)} (${secs} s)`);
   }
 }
 const md = markdown(rows);

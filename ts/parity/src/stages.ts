@@ -7,13 +7,15 @@ import { readFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { skyStars } from "@ascal/core/catalog";
 import * as config from "@ascal/core/config";
+import { background2D, backgroundImage } from "@ascal/core/detect/background";
+import { discMask, skyDisc } from "@ascal/core/detect/disc";
 import { fit } from "@ascal/core/fit";
 import { CameraModel } from "@ascal/core/model";
 import { isoformat, parseIso } from "@ascal/core/time";
 import { decodeImage, frameTime, readExif } from "@ascal/io";
-import { dump, events, type Frame, f64, PARITY_DIR, sha256 } from "./golden.ts";
+import { cached, dump, events, type Frame, f64, PARITY_DIR, sha256 } from "./golden.ts";
 import { type Row, row } from "./report.ts";
-import { fmt, maxAbsDiff, maxAngDiff, sameInts } from "./util.ts";
+import { fmt, maxAbsDiff, maxAngDiff, sameF32, sameInts } from "./util.ts";
 
 /** Largest change of the predicted positions of a fit when the detections move by one ulp (8 random patterns). */
 function fitNoise(
@@ -105,6 +107,70 @@ export const STAGES: Record<string, Stage> = {
         `${exifCalls.length} read_exif, ${ft.length} frame_time calls; ${bad} differences`,
       ),
     );
+    return rows;
+  },
+
+  /** sky_disc on the recorded plane: identical (cx, cy, r); disc_mask of the load_frame call identical. */
+  disc(frame) {
+    const rows: Row[] = [];
+    for (const ev of events(frame, "disc", "sky_disc")) {
+      const g = cached(ev.args.gray) as Float32Array;
+      const [h, w] = ev.args.gray.shape;
+      const t0 = performance.now();
+      const d = skyDisc(g, w, h);
+      const ms = performance.now() - t0;
+      const ok = d.every((v, i) => v === ev.out[i]);
+      rows.push(row("disc", frame.id, ok, `sky_disc (${d.join(", ")}) vs (${ev.out.join(", ")}); ${ms.toFixed(0)} ms`));
+    }
+    // the detection mask of the full frame: the last detect_stars call of load_frame has the disc mask
+    const lf = events(frame, "detections", "load_frame")[0];
+    const ds = events(frame, "detections", "detect_stars").filter((e) => e.parent === lf.seq);
+    if (ds.length && ds[0].args.mask) {
+      const [h, w] = ds[0].args.mask.shape;
+      const disc = lf.out.frame.disc as number[];
+      const m = discMask(w, h, disc[0], disc[1], disc[2], 0.02 * disc[2]);
+      const ok = sha256(m) === ds[0].args.mask.sha256;
+      rows.push(
+        row("disc", frame.id, ok, `disc_mask ${ok ? "identical" : "differs"} (${m.reduce((s, v) => s + v, 0)} px)`),
+      );
+    }
+    return rows;
+  },
+
+  /** Background2D on the recorded inputs: box statistics, meshes, medians and the full background bit-identical. */
+  background(frame) {
+    const rows: Row[] = [];
+    for (const ev of events(frame, "background", "Background2D")) {
+      const a = ev.args;
+      const data = cached(a.data) as Float32Array;
+      const [h, w] = a.data.shape;
+      const mask = a.mask ? (cached(a.mask) as Uint8Array) : null;
+      const t0 = performance.now();
+      const b = background2D(data, w, h, a.box_size as [number, number], mask);
+      const bg = backgroundImage(b);
+      const ms = performance.now() - t0;
+      const o = ev.out;
+      const checks: [string, { ok: boolean; diff: number }][] = [
+        ["box_stats", sameF32(b.boxStats, o.box_stats, sha256, f64)],
+        ["box_rms", sameF32(b.boxRms, o.box_rms, sha256, f64)],
+        ["mesh", sameF32(b.mesh, o.mesh, sha256, f64)],
+        ["rms_mesh", sameF32(b.rmsMesh, o.rms_mesh, sha256, f64)],
+        ["background", sameF32(bg, o.background, sha256, f64)],
+      ];
+      const ngoodOk = sameInts(b.nGood, f64(o.n_good));
+      const medOk = b.backgroundMedian === o.background_median && b.backgroundRmsMedian === o.background_rms_median;
+      const bad = checks.filter(([, c]) => !c.ok).map(([n, c]) => `${n} (max ${fmt(c.diff)})`);
+      if (!ngoodOk) bad.push("n_good");
+      if (!medOk) bad.push(`medians ${b.backgroundMedian}/${b.backgroundRmsMedian}`);
+      rows.push(
+        row(
+          "background",
+          frame.id,
+          bad.length === 0,
+          `${w}x${h} box ${a.box_size.join("x")}, mesh ${b.ny}x${b.nx}: ${bad.length ? `differs: ${bad.join(", ")}` : "identical"}; ${ms.toFixed(0)} ms`,
+        ),
+      );
+    }
     return rows;
   },
 
