@@ -481,3 +481,147 @@ export function exp(x: number): number {
   }
   return 2 ** -1022 * y;
 }
+
+// ---------------------------------------------------------------------------------------------------------------
+// log1p
+
+const LN2_HI = fromWords(0x3fe62e42, 0xfee00000);
+const LN2_LO = fromWords(0x3dea39ef, 0x35793c76);
+const LP1 = fromWords(0x3fe55555, 0x55555593);
+const LP2 = fromWords(0x3fd99999, 0x9997fa04);
+const LP3 = fromWords(0x3fd24924, 0x94229359);
+const LP4 = fromWords(0x3fcc71c5, 0x1d8e78af);
+const LP5 = fromWords(0x3fc74664, 0x96cb03de);
+const LP6 = fromWords(0x3fc39a09, 0xd078c69f);
+const LP7 = fromWords(0x3fc2f112, 0xdf3e5244);
+const TWO3 = fromWords(0x3fe55555, 0x55555555); // 0.66666666666666666
+
+/**
+ * glibc log1p, bit-identical to np.log1p on float64 on the reference machine: fdlibm's s_log1p.c as glibc 2.39
+ * compiles it with -mfma (__log1p_fma, selected by the IFUNC on CPUs with FMA and AVX2); the fused operations
+ * were read from the disassembly.
+ */
+export function log1p(x: number): number {
+  F64[0] = x;
+  const hx = U32[1] | 0;
+  const ax = hx & 0x7fffffff;
+  let k = 1;
+  let f = 0;
+  let c = 0;
+  let hu = 0;
+  if (hx < 0x3fda827a) {
+    // x < 0.41422
+    if (ax >= 0x3ff00000) return x === -1.0 ? Number.NEGATIVE_INFINITY : Number.NaN; // x <= -1
+    if (ax < 0x3e200000) {
+      // |x| < 2^-29
+      if (ax < 0x3c900000) return x;
+      return fma(-(x * x), 0.5, x);
+    }
+    // -0.2929 < x < 0.41422: k = 0 (glibc tests hx + 0x402d413c > 0x402d413c as unsigned)
+    if ((hx + 0x402d413c) >>> 0 > 0x402d413c) {
+      k = 0;
+      f = x;
+      hu = 1;
+    }
+  } else if (hx >= 0x7ff00000) return x + x;
+  if (k !== 0) {
+    let u: number;
+    if (hx < 0x43400000) {
+      u = 1.0 + x;
+      F64[0] = u;
+      hu = U32[1];
+      k = (hu >> 20) - 1023;
+      c = k > 0 ? 1.0 - (u - x) : x - (u - 1.0); // correction term
+      c /= u;
+    } else {
+      u = x;
+      hu = hx;
+      k = (hu >> 20) - 1023;
+      c = 0;
+    }
+    hu &= 0x000fffff;
+    F64[0] = u;
+    if (hu < 0x6a09e)
+      U32[1] = hu | 0x3ff00000; // normalise u
+    else {
+      k += 1;
+      U32[1] = hu | 0x3fe00000; // normalise u / 2
+      hu = (0x00100000 - hu) >> 2;
+    }
+    f = F64[0] - 1.0;
+  }
+  const hfsq = 0.5 * f * f;
+  if (hu === 0) {
+    // |f| < 2^-20
+    if (f === 0) return k === 0 ? 0 : fma(k, LN2_HI, fma(k, LN2_LO, c));
+    const R = fma(-f, TWO3, 1.0) * hfsq;
+    if (k === 0) return f - R;
+    return fma(k, LN2_HI, -(R - fma(k, LN2_LO, c) - f));
+  }
+  const s = f / (2.0 + f);
+  const z = s * s;
+  const R2 = fma(z, LP3, LP2);
+  const R3 = fma(z, LP5, LP4);
+  const R4 = fma(z, LP7, LP6);
+  const z2 = z * z;
+  const z4 = z2 * z2;
+  const z6 = z4 * z2;
+  let R = fma(z, LP1, z2 * R2);
+  R = fma(z4, R3, R);
+  R = fma(z6, R4, R);
+  const sr = (R + hfsq) * s;
+  if (k === 0) return f - (hfsq - sr);
+  return fma(k, LN2_HI, -(hfsq - (sr + fma(k, LN2_LO, c)) - f));
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// hypot
+
+function twoProd(a: number, b: number): [number, number] {
+  const p = a * b;
+  return [p, fma(a, b, -p)];
+}
+
+/**
+ * Correctly rounded hypot(x, y). Python's math.hypot (3.12) and glibc's hypot (np.hypot) are correctly rounded
+ * except in rare hard cases; V8's Math.hypot is not (it divides by the larger argument). The sum of squares is
+ * kept as a double-double and the square root is moved to the neighbour when the exact value lies beyond a midpoint.
+ */
+export function hypot(x: number, y: number): number {
+  x = Math.abs(x);
+  y = Math.abs(y);
+  if (x === Infinity || y === Infinity) return Infinity;
+  if (Number.isNaN(x) || Number.isNaN(y)) return Number.NaN;
+  if (y > x) [x, y] = [y, x];
+  if (y === 0) return x;
+  // scale by a power of two so that the squares neither overflow nor underflow
+  let scale = 1;
+  if (x > 2 ** 500) {
+    x *= 2 ** -600;
+    y *= 2 ** -600;
+    scale = 2 ** 600;
+  } else if (x < 2 ** -500) {
+    x *= 2 ** 600;
+    y *= 2 ** 600;
+    scale = 2 ** -600;
+  }
+  const [xh, xl] = twoProd(x, x);
+  const [yh, yl] = twoProd(y, y);
+  const sh = xh + yh;
+  const bb = sh - xh;
+  const sl = xh - (sh - bb) + (yh - bb) + xl + yl;
+  let c = Math.sqrt(sh + sl);
+  // d = s - c^2 (accurate to ~2^-100 relative); the midpoints are c +- u/2 with (c +- u/2)^2 = c^2 +- c u + u^2/4
+  for (let it = 0; it < 2; it++) {
+    const [ch, cl] = twoProd(c, c);
+    const d = sh - ch - cl + sl;
+    const up = nextToward(c, true);
+    const dn = nextToward(c, false);
+    const uu = up - c;
+    const ud = c - dn;
+    if (d > c * uu + (uu * uu) / 4) c = up;
+    else if (d < -c * ud + (ud * ud) / 4) c = dn;
+    else break;
+  }
+  return c * scale;
+}

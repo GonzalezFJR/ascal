@@ -225,3 +225,25 @@ export function nanstdF32(row: ArrayLike<number>): number {
   const v = f32(sumF32(arr) / (anyNan ? cnt : n));
   return f32(Math.sqrt(v));
 }
+
+/**
+ * np.percentile(values, qs) ("linear") of float32 values, as numpy 2.5 returns it: float64, with b - a computed in
+ * float32 (_lerp on the float32 order statistics, gamma in float64). NaN anywhere gives NaN.
+ */
+export function percentileF32(values: ArrayLike<number>, qs: number[]): number[] {
+  const n = values.length;
+  const buf = Float32Array.from(values);
+  if (n === 0 || buf.some(Number.isNaN)) return qs.map(() => Number.NaN);
+  return qs.map((q) => {
+    const virt = (n - 1) * (q / 100);
+    let prev = Math.floor(virt);
+    let next = prev + 1;
+    const gamma = virt - prev;
+    if (virt >= n - 1) prev = next = n - 1;
+    if (virt < 0) prev = next = 0;
+    const a = kthSmallest(buf, n, prev);
+    const b = kthSmallest(buf, n, next);
+    const diff = f32(b - a);
+    return gamma >= 0.5 ? b - diff * (1 - gamma) : a + diff * gamma;
+  });
+}

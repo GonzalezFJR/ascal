@@ -7,10 +7,12 @@ import { readFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { skyStars } from "@ascal/core/catalog";
 import * as config from "@ascal/core/config";
+import { houghCircles } from "@ascal/core/cv/hough";
 import { background2D, backgroundImage } from "@ascal/core/detect/background";
 import { daoStarFinder } from "@ascal/core/detect/daofind";
 import { discMask, skyDisc } from "@ascal/core/detect/disc";
 import { detectFrame } from "@ascal/core/detect/frame";
+import { discHypotheses, houghInput, robustDiscCandidates } from "@ascal/core/detect/hough";
 import { detectStars, estimateFwhm, gaussModel } from "@ascal/core/detect/stars";
 import { fit } from "@ascal/core/fit";
 import { CameraModel } from "@ascal/core/model";
@@ -276,7 +278,7 @@ export const STAGES: Record<string, Stage> = {
   },
 
   /** detect_stars on its recorded inputs and load_frame on the decoded plane: detections bit-identical. */
-  detections(frame) {
+  async detections(frame) {
     const rows: Row[] = [];
     const compare = (d: { x: Float64Array; y: Float64Array; flux: Float64Array; peak: Float64Array }, o: any) => {
       const bad: string[] = [];
@@ -318,11 +320,12 @@ export const STAGES: Record<string, Stage> = {
       );
     }
     const lf = events(frame, "detections", "load_frame")[0];
-    const plane = events(frame, "decode", "read_image")[0]?.out.plane;
-    if (lf && plane && !lf.args.mask) {
-      const g = cached(plane) as Float32Array;
-      const [h, w] = plane.shape;
+    if (lf && !lf.args.mask) {
+      // load_frame from the file: decode (TS) + the image part
+      const { name, bytes } = inputFile(frame);
       const t0 = performance.now();
+      const img = await decodeImage(name, bytes);
+      const [g, w, h] = [img.gray, img.width, img.height];
       const fr = detectFrame(g, w, h, { fwhm: lf.args.fwhm, tiles: lf.args.tiles });
       const ms = performance.now() - t0;
       const o = lf.out;
@@ -339,6 +342,65 @@ export const STAGES: Record<string, Stage> = {
           frame.id,
           bad.length === 0,
           `load_frame: ${fr.detections.x.length} detections, fwhm ${fr.info.fwhm} ${bad.length ? `differs: ${bad.join(", ")}` : "identical"}; ${ms.toFixed(0)} ms (Python ${info.detect_s} s)`,
+        ),
+      );
+    }
+    return rows;
+  },
+
+  /** HoughCircles on the recorded image, its input, robust_disc_candidates and disc_hypotheses: identical. */
+  hough(frame) {
+    const rows: Row[] = [];
+    const same = (a: number[][], b: unknown) => JSON.stringify(a) === JSON.stringify(b ?? []);
+    for (const ev of events(frame, "disc", "HoughCircles")) {
+      const img = cached(ev.args.image) as Uint8Array;
+      const [h, w] = ev.args.image.shape;
+      const k = ev.args.kwargs;
+      const t0 = performance.now();
+      const c = houghCircles(img, w, h, k);
+      const ms = performance.now() - t0;
+      const ref = ev.out ? ev.out[0] : [];
+      rows.push(
+        row(
+          "hough",
+          frame.id,
+          same(c, ref),
+          `HoughCircles param2 ${k.param2}: ${c.length} circles vs ${ref.length}; ${ms.toFixed(0)} ms`,
+        ),
+      );
+    }
+    for (const ev of events(frame, "disc", "robust_disc_candidates")) {
+      const g = cached(ev.args.gray) as Float32Array;
+      const [h, w] = ev.args.gray.shape;
+      const t0 = performance.now();
+      const inp = houghInput(g, w, h);
+      const first = events(frame, "disc", "HoughCircles").find((e) => e.parent === ev.seq);
+      const inOk = !first || sha256(inp.s8) === first.args.image.sha256;
+      const r = robustDiscCandidates(g, w, h, ev.args.n);
+      const ms = performance.now() - t0;
+      const ok = inOk && same(r, ev.out);
+      rows.push(
+        row(
+          "hough",
+          frame.id,
+          ok,
+          `robust_disc_candidates: input ${inOk ? "identical" : "differs"}; ${JSON.stringify(r)} vs ${JSON.stringify(ev.out)}; ${ms.toFixed(0)} ms`,
+        ),
+      );
+    }
+    for (const ev of events(frame, "disc", "disc_hypotheses")) {
+      const f = ev.args;
+      const [h, w] = f.shape;
+      const plane = events(frame, "decode", "read_image")[0]?.out.plane;
+      const g = plane ? (cached(plane) as Float32Array) : null;
+      const d = discHypotheses(w, h, f.disc, g);
+      const ok = JSON.stringify(d) === JSON.stringify(ev.out);
+      rows.push(
+        row(
+          "hough",
+          frame.id,
+          ok,
+          `disc_hypotheses: ${d.map((x) => x[0]).join(", ")}${ok ? "" : ` vs ${JSON.stringify(ev.out)}`}`,
         ),
       );
     }

@@ -169,3 +169,61 @@ function columnFilter(tmp: Float32Array, width: number, height: number, n: numbe
   }
   return out;
 }
+
+/**
+ * getGaussianKernelFixedPoint_ED: the bit-exact kernel in unsigned 8.8 fixed point with error diffusion
+ * (ufixedpoint16), as integers summing to 256.
+ */
+export function gaussianKernelFixed16(n: number, sigma: number): Int32Array {
+  const k = gaussianKernel(n, sigma);
+  const out = new Int32Array(n);
+  const mul = 256;
+  let err = 0;
+  let sum = 0;
+  const h = n >> 1;
+  for (let i = 0; i < h; i++) {
+    const adj = k[i] * mul + err; // softdouble arithmetic = IEEE double
+    const v0 = cvRound(adj);
+    err = adj - v0;
+    out[i] = v0;
+    out[n - 1 - i] = v0;
+    sum += v0;
+  }
+  out[h] = mul - 2 * sum;
+  return out;
+}
+
+/**
+ * cv2.GaussianBlur(src, (0, 0), sigma) on uint8 (GaussianBlurFixedPoint): separable integer convolution with the
+ * 8.8 fixed-point kernel, horizontal then vertical, BORDER_REFLECT_101, result (v + 2^15) >> 16.
+ */
+export function gaussianBlurU8(src: Uint8Array, width: number, height: number, sigma: number): Uint8Array {
+  const nx = width === 1 ? 1 : gaussianKsize(sigma, true);
+  const ny = height === 1 ? 1 : gaussianKsize(sigma, true);
+  const kx = nx === 1 ? Int32Array.of(256) : gaussianKernelFixed16(nx, sigma);
+  const ky = ny === 1 ? Int32Array.of(256) : gaussianKernelFixed16(ny, sigma);
+  const hx = nx >> 1;
+  const hy = ny >> 1;
+  const tmp = new Uint32Array(width * height); // 8 fractional bits, <= 65280
+  for (let y = 0; y < height; y++) {
+    const row = y * width;
+    for (let x = 0; x < width; x++) {
+      let s = 0;
+      if (x >= hx && x + hx < width) for (let i = 0; i < nx; i++) s += kx[i] * src[row + x + i - hx];
+      else for (let i = 0; i < nx; i++) s += kx[i] * src[row + reflect101(x + i - hx, width)];
+      tmp[row + x] = s;
+    }
+  }
+  const out = new Uint8Array(width * height);
+  const rows = new Int32Array(ny);
+  for (let y = 0; y < height; y++) {
+    for (let j = 0; j < ny; j++) rows[j] = reflect101(y + j - hy, height) * width;
+    for (let x = 0; x < width; x++) {
+      let s = 0;
+      for (let j = 0; j < ny; j++) s += ky[j] * tmp[rows[j] + x];
+      const v = (s + 32768) >>> 16;
+      out[y * width + x] = v > 255 ? 255 : v;
+    }
+  }
+  return out;
+}

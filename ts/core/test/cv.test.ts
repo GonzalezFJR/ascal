@@ -6,6 +6,7 @@ import { resizeAreaF32 } from "../src/cv/resize.ts";
 import { background2D, backgroundImage } from "../src/detect/background.ts";
 import { discMask, skyDisc } from "../src/detect/disc.ts";
 import { arr, expected } from "./expected.ts";
+import { synth } from "./synth.ts";
 
 const cases = expected<any>("detect");
 const sha = (a: ArrayBufferView) =>
@@ -18,21 +19,6 @@ function firstDiff(a: Float32Array, values: unknown[]): string {
   const e = Float32Array.from(arr(values));
   const i = a.findIndex((v, k) => !Object.is(v, e[k]));
   return i < 0 ? "same" : `#${i}: ${a[i]} vs ${e[i]}`;
-}
-
-/** The integer recipe of make_detect.py's synth(). */
-function synth(w: number, h: number, cx: number, cy: number, r: number, bright = 180): Float32Array {
-  const g = new Float32Array(w * h);
-  const pymod = (a: number, b: number) => ((a % b) + b) % b;
-  for (let y = 0; y < h; y++)
-    for (let x = 0; x < w; x++) {
-      const d2 = (x - cx) ** 2 + (y - cy) ** 2;
-      g[y * w + x] =
-        d2 <= r * r
-          ? bright + pymod(x * 31 + y * 17, 13) - pymod(Math.floor(d2 / (4 * r + 1)), 7)
-          : 20 + pymod(x * 13 + y * 7, 11);
-    }
-  return g;
 }
 
 describe("cv2.resize INTER_AREA (float32)", () => {

@@ -232,10 +232,69 @@ def fwhm_cases():
     return out
 
 
+def libm_cases(rng):
+    import math
+    x = np.concatenate([rng.uniform(0, 30, 300), rng.uniform(-0.99, 1, 300), 10 ** rng.uniform(-20, 3, 100),
+                        -(10 ** rng.uniform(-20, -0.001, 100)), 10 ** rng.uniform(15, 300, 20),
+                        [-1.0, 0.0, -0.0, 1e-300, 2.0 ** -29, 2.0 ** -54, 0.41421, -0.2929, -0.29289, np.inf]])
+    a = np.concatenate([rng.standard_normal(300) * 10 ** rng.uniform(-5, 5, 300), rng.integers(-5000, 5000, 100)])
+    b = np.concatenate([rng.standard_normal(300) * 10 ** rng.uniform(-5, 5, 300), rng.integers(-5000, 5000, 100)])
+    return {"log1p_x": L(x), "log1p": L(np.log1p(x)), "hypot_a": L(a), "hypot_b": L(b),
+            "hypot": [math.hypot(u, v) for u, v in zip(a.tolist(), b.tolist())]}
+
+
+def blur_u8_cases(rng):
+    out = []
+    for (w, h, sigma) in [(50, 37, 2.0), (200, 13, 2.0), (31, 64, 1.0), (40, 40, 3.3), (1, 20, 2.0), (20, 1, 2.0),
+                          (9, 9, 2.0)]:
+        img = rng.integers(0, 256, (h, w), dtype=np.uint8)
+        out.append({"w": w, "h": h, "sigma": sigma, "src": img.ravel().tolist(),
+                    "dst": cv2.GaussianBlur(img, (0, 0), sigma).ravel().tolist()})
+    return out
+
+
+def percentile_cases(rng):
+    out = []
+    for n in (1, 2, 7, 100, 1001):
+        v = (rng.standard_normal(n) * 100).astype(np.float32)
+        out.append({"v": L(v), "q": [1, 99.5, 50, 0, 100, 37.3], "p": L(np.percentile(v, [1, 99.5, 50, 0, 100, 37.3]))})
+    return out
+
+
+def hough_cases():
+    from ascal.config import robust_disc_candidates
+    out = []
+    for (w, h, cx, cy, r) in [(640, 480, 330, 236, 220), (1001, 803, 497, 405, 380), (800, 600, 350, 280, 150),
+                              (1500, 1100, 760, 540, 520)]:
+        g = synth(w, h, cx, cy, r)
+        out.append({"w": w, "h": h, "cx": cx, "cy": cy, "r": r, "gray_sha256": sha(g),
+                    "candidates": [list(c) for c in robust_disc_candidates(g, n=4)]})
+    return out
+
+
+def hough_circle_image(cx, cy, r):
+    """Integer recipe shared with core/test/hough.test.ts (before the uint8 blur of sigma 2)."""
+    yy, xx = np.mgrid[0:300, 0:400].astype(np.int64)
+    img = np.where((xx - cx) ** 2 + (yy - cy) ** 2 <= r * r, 200, 30) + (xx * 7919 + yy * 104729) % 41 - 20
+    return cv2.GaussianBlur(img.astype(np.uint8), (0, 0), 2)
+
+
+def hough_circle_cases():
+    out = []
+    for (cx, cy, r, p2) in [(200, 150, 110, 30), (180, 160, 90, 20), (210, 140, 130, 45)]:
+        img = hough_circle_image(cx, cy, r)
+        kw = {"dp": 1.5, "minDist": 15.0, "param1": 60, "param2": p2, "minRadius": 60, "maxRadius": 225}
+        c = cv2.HoughCircles(img, cv2.HOUGH_GRADIENT, **kw)
+        out.append({"cx": cx, "cy": cy, "r": r, "img_sha256": sha(img), "kw": kw,
+                    "circles": [] if c is None else c[0].tolist()})
+    return out
+
 if __name__ == "__main__":
     rng = np.random.default_rng(5)
     write("detect", {"resize": resize_cases(rng), "blur": blur_cases(rng), "kernel": kernel_cases(),
                      "contours": contour_cases(rng), "circle": circle_cases(rng), "disc": disc_cases(),
                      "background": background_cases(), "dao_kernel": kernel_dao_cases(), "exp": exp_cases(rng),
-                     "daofind": daofind_cases(), "stars": stars_cases(), "fwhm": fwhm_cases()})
+                     "daofind": daofind_cases(), "stars": stars_cases(), "fwhm": fwhm_cases(),
+                     "libm": libm_cases(rng), "blur_u8": blur_u8_cases(rng), "percentile": percentile_cases(rng),
+                     "hough": hough_cases(), "hough_circles": hough_circle_cases()})
     print((Path(__file__).parent / "expected" / "detect.json.gz").stat().st_size, "bytes")

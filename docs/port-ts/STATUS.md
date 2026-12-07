@@ -4,10 +4,10 @@ Plan: [`PLAN.md`](PLAN.md). Update this file at the end of every work session.
 
 ## Current phase
 
-**Phase 5 — detection: in progress.** sky disc, Background2D, DAOStarFinder, `detect_stars` (tiled included),
-`estimate_fwhm` and the image part of `load_frame` are bit-identical on the 3 examples. Left: the Hough disc
-candidates (`robust_disc_candidates`, used by `disc_hypotheses`). Phases 0–4 are done for the 3 committed examples
-(Phase 4: real raw frames pending). The test-set part of Phase 0 is
+**Phase 5 — detection: done on the 3 examples** (test set pending, as for every phase). sky disc, Background2D,
+DAOStarFinder, `detect_stars` (tiled included), `estimate_fwhm`, `load_frame` from the file, `redetect`, the Hough
+disc candidates and `disc_hypotheses` are bit-identical. Next: Phase 6 (matching, fitting and the cascade).
+Phases 0–4 are done for the 3 committed examples (Phase 4: real raw frames pending). The test-set part of Phase 0 is
 pending: the test set is not on the machine used on 2026-12-07 (see below). The Phase 3 exit criterion (TRF on every
 `refine.json` fit) passes with a redefined tolerance that needs Xuan's approval (see "Fit tolerance").
 
@@ -75,7 +75,8 @@ from `ts/parity/unit/make_unit.py`).
 | background | PASS | pending | every Background2D call: box statistics, meshes, medians, full background identical (0.8–0.9 s per 12 Mpx frame) |
 | daofind | PASS | pending | every DAOStarFinder call (9): all columns identical (x, y, sharpness, roundness1/2, peak, flux); mag and daofind_mag are not ported (unused) |
 | fwhm | PASS | pending | every `curve_fit` of `estimate_fwhm` (1238): popt, nfev and ier identical; `estimate_fwhm` identical |
-| detections | PASS | pending | every `detect_stars` call and `load_frame` from the decoded plane: detections, background, noise, FWHM, box size identical. TS 5.6–6.2 s vs Python 6.5–6.8 s per 12 Mpx frame (single thread) |
+| hough | PASS | pending | `HoughCircles` on the recorded image (98, 28, 79 circles), its input image (sha256), `robust_disc_candidates` and `disc_hypotheses` identical. `HoughCircles` takes 0.3–2 s (radius estimation: centres × edge points; Phase 9) |
+| detections | PASS | pending | every `detect_stars` call and `load_frame` from the file (TS decode): detections, background, noise, FWHM, box size identical. TS 5.6–6.2 s vs Python 6.5–6.8 s per 12 Mpx frame (single thread) |
 
 Numerical primitives (`npm test`, expected values from `make_unit.py`, synthetic inputs):
 
@@ -90,6 +91,9 @@ Numerical primitives (`npm test`, expected values from `make_unit.py`, synthetic
 | `curve_fit` (MINPACK `lmdif`) on 60 synthetic star cut-outs | `numeric/lm.ts` | identical popt and nfev (with glibc's exp) |
 | glibc `exp` (FMA variant) and float64 `fma` | `numeric/libm.ts` | identical to `np.exp` on 641 000 values and to libm's `fma` on 200 000 triples |
 | DAOStarFinder kernel, catalog; `detect_stars` with tiles; `estimate_fwhm` (synthetic star fields) | `detect/daofind.ts`, `detect/stars.ts` | identical |
+| glibc `log1p` (FMA variant); correctly rounded `hypot` (= Python's `math.hypot`) | `numeric/libm.ts` | identical on 720 000 / 250 000 values |
+| `np.percentile` of float32 (float64 result, `b − a` in float32) | `numeric/stats.ts` | identical |
+| GaussianBlur uint8 (fixed point), Sobel 3×3, Canny, `HoughCircles`; `robust_disc_candidates` on synthetic discs | `cv/gauss.ts`, `cv/hough.ts`, `detect/hough.ts` | identical |
 
 ### Input (Phase 4)
 
@@ -156,6 +160,16 @@ d/noise ≤ 2.43; the largest difference is 2.4e-4 px, 600 times below the end-t
 - `load_frame` with `presmooth="auto"` measures the FWHM twice on the same plane when no smoothing is applied;
   the port reuses the first measurement (same result).
 - Tiled detection (above 16 Mpx) is covered by the synthetic unit cases only: no committed example is that large.
+- Hough: numpy 2.5's `np.percentile` returns float64 for a float32 array, so the log stretch runs in float64 with
+  glibc's `log1p` (its FMA variant, ported like `exp`), not `log1pf`. The uint8 GaussianBlur is OpenCV's exact
+  fixed-point path (error-diffusion 8.8 kernel). `HoughCircles` is serial in TS; OpenCV's threads only split
+  integer accumulations and its sorts have total orders, and Python gives the same circles with 1 or 8 threads
+  and with IPP on or off (IPP's Canny equals OpenCV's own here). hough.cpp is compiled for the SSE3 baseline, so
+  its float arithmetic has no FMA.
+- `np.hypot` (glibc) is not correctly rounded: on quarter-pixel offsets it differs from the exact square root in
+  0.6 % of the cases. `robust_disc_candidates` uses the exact square root; the results can differ only when a
+  distance is within 1 ulp of a ring threshold (expected about 1e-4 times per frame, moving one pixel in a median
+  of thousands). Python's `math.hypot` is correctly rounded and V8's `Math.hypot` is not (`libm.hypot` replaces it).
 
 ## Open questions for Xuan
 
@@ -210,3 +224,6 @@ Both are harmless and were left as they are (PLAN §0 rule 1):
 - 2026-12-07 — Phase 5 (part 2): glibc exp and fma (`libm.ts`), DAOStarFinder (`daofind.ts`), `detect_stars`,
   tiles, `estimate_fwhm` (`stars.ts`), `load_frame`'s image part and `redetect` (`frame.ts`). Bit-identical on the 3
   examples and on synthetic star fields.
+- 2026-12-07 — Phase 5 (part 3): glibc log1p, correctly rounded hypot, `np.percentile` on float32, uint8
+  GaussianBlur, Sobel, Canny, `HoughCircles`, `robust_disc_candidates`, `disc_hypotheses`; `load_frame` checked
+  from the file. Phase 5 done on the examples.
