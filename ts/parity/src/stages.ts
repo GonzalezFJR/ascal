@@ -8,12 +8,16 @@ import { basename, join, resolve } from "node:path";
 import { skyStars } from "@ascal/core/catalog";
 import * as config from "@ascal/core/config";
 import { background2D, backgroundImage } from "@ascal/core/detect/background";
+import { daoStarFinder } from "@ascal/core/detect/daofind";
 import { discMask, skyDisc } from "@ascal/core/detect/disc";
+import { detectFrame } from "@ascal/core/detect/frame";
+import { detectStars, estimateFwhm, gaussModel } from "@ascal/core/detect/stars";
 import { fit } from "@ascal/core/fit";
 import { CameraModel } from "@ascal/core/model";
+import { curveFit } from "@ascal/core/numeric/lm";
 import { isoformat, parseIso } from "@ascal/core/time";
 import { decodeImage, frameTime, readExif } from "@ascal/io";
-import { cached, dump, events, type Frame, f64, PARITY_DIR, sha256 } from "./golden.ts";
+import { cached, dump, events, type Frame, f64, num, PARITY_DIR, sha256 } from "./golden.ts";
 import { type Row, row } from "./report.ts";
 import { fmt, maxAbsDiff, maxAngDiff, sameF32, sameInts } from "./util.ts";
 
@@ -37,6 +41,13 @@ function fitNoise(
     noise = Math.max(noise, maxAbsDiff(qx, x1), maxAbsDiff(qy, y1));
   }
   return noise;
+}
+
+/** Number of values that differ (NaN equal to NaN) and the largest difference. */
+function exactDiff(a: ArrayLike<number>, b: ArrayLike<number>): { n: number; max: number } {
+  let n = 0;
+  for (let i = 0; i < a.length; i++) if (!(a[i] === b[i] || (Number.isNaN(a[i]) && Number.isNaN(b[i])))) n++;
+  return { n, max: n ? maxAbsDiff(a, b) : 0 };
 }
 
 function nextafter(v: number, dir: 1 | -1): number {
@@ -168,6 +179,166 @@ export const STAGES: Record<string, Stage> = {
           frame.id,
           bad.length === 0,
           `${w}x${h} box ${a.box_size.join("x")}, mesh ${b.ny}x${b.nx}: ${bad.length ? `differs: ${bad.join(", ")}` : "identical"}; ${ms.toFixed(0)} ms`,
+        ),
+      );
+    }
+    return rows;
+  },
+
+  /** DAOStarFinder on the recorded (background-subtracted, masked) data: every column bit-identical. */
+  daofind(frame) {
+    const rows: Row[] = [];
+    for (const ev of events(frame, "detections", "DAOStarFinder")) {
+      const a = ev.args;
+      const data = cached(a.data) as Float32Array;
+      const [h, w] = a.data.shape;
+      const t0 = performance.now();
+      const t = daoStarFinder(data, w, h, {
+        threshold: a.threshold,
+        fwhm: a.fwhm,
+        sharpnessRange: a.sharpness_range,
+        roundnessRange: a.roundness_range,
+        minSeparation: a.min_separation,
+      });
+      const ms = performance.now() - t0;
+      const o = ev.out;
+      const n = o ? f64(o.x_centroid).length : 0;
+      const bad: string[] = [];
+      if ((t ? t.x_centroid.length : 0) !== n) bad.push(`${t ? t.x_centroid.length : 0} sources vs ${n}`);
+      else if (t) {
+        for (const c of [
+          "x_centroid",
+          "y_centroid",
+          "sharpness",
+          "roundness1",
+          "roundness2",
+          "peak",
+          "flux",
+        ] as const) {
+          const d = exactDiff(t[c], f64(o[c]));
+          if (d.n) bad.push(`${c} ${d.n} differ (max ${fmt(d.max)})`);
+        }
+      }
+      rows.push(
+        row(
+          "daofind",
+          frame.id,
+          bad.length === 0,
+          `${w}x${h} fwhm ${a.fwhm}: ${n} sources ${bad.length ? `differs: ${bad.join(", ")}` : "identical"}; ${ms.toFixed(0)} ms`,
+        ),
+      );
+    }
+    return rows;
+  },
+
+  /** estimate_fwhm: every curve_fit (popt, nfev, ier) on its recorded inputs, and the whole measurement. */
+  fwhm(frame) {
+    const rows: Row[] = [];
+    const model = gaussModel(8);
+    const fits = events(frame, "fwhm", "curve_fit");
+    let bad = 0;
+    let worst = 0;
+    for (const ev of fits) {
+      const r = curveFit(model, f64(ev.args.ydata), f64(ev.args.p0), ev.args.kwargs.maxfev);
+      const o = ev.out;
+      if (!o) {
+        if (r) bad++;
+        continue;
+      }
+      if (!r || r.nfev !== o.nfev || r.info !== o.ier) {
+        bad++;
+        continue;
+      }
+      const d = exactDiff(r.popt, f64(o.popt));
+      if (d.n) {
+        bad++;
+        worst = Math.max(worst, d.max);
+      }
+    }
+    rows.push(row("fwhm", frame.id, bad === 0, `${fits.length} curve_fit calls, ${bad} differ (max ${fmt(worst)})`));
+    for (const ev of events(frame, "fwhm", "estimate_fwhm")) {
+      const g = cached(ev.args.gray) as Float32Array;
+      const [h, w] = ev.args.gray.shape;
+      const t0 = performance.now();
+      const [f, n] = estimateFwhm(g, w, h, ev.args.disc);
+      const ms = performance.now() - t0;
+      const ok = f === num(ev.out[0]) || (Number.isNaN(f) && Number.isNaN(num(ev.out[0])));
+      rows.push(
+        row(
+          "fwhm",
+          frame.id,
+          ok && n === ev.out[1],
+          `estimate_fwhm (${f}, ${n}) vs (${ev.out.join(", ")}); ${ms.toFixed(0)} ms`,
+        ),
+      );
+    }
+    return rows;
+  },
+
+  /** detect_stars on its recorded inputs and load_frame on the decoded plane: detections bit-identical. */
+  detections(frame) {
+    const rows: Row[] = [];
+    const compare = (d: { x: Float64Array; y: Float64Array; flux: Float64Array; peak: Float64Array }, o: any) => {
+      const bad: string[] = [];
+      const n = f64(o.x).length;
+      if (d.x.length !== n) return [`${d.x.length} sources vs ${n}`];
+      for (const c of ["x", "y", "flux", "peak"] as const) {
+        const e = exactDiff(d[c], f64(o[c]));
+        if (e.n) bad.push(`${c} ${e.n} differ (max ${fmt(e.max)})`);
+      }
+      return bad;
+    };
+    for (const ev of events(frame, "detections", "detect_stars")) {
+      const a = ev.args;
+      const g = cached(a.gray) as Float32Array;
+      const [h, w] = a.gray.shape;
+      const mask = a.mask ? (cached(a.mask) as Uint8Array) : null;
+      const t0 = performance.now();
+      const d = detectStars(g, w, h, {
+        mask,
+        fwhm: a.fwhm,
+        thresholdSigma: a.threshold_sigma,
+        boxSize: a.box_size,
+        sharpness: a.sharpness,
+        roundness: a.roundness,
+        tiles: a.tiles,
+        overlap: a.overlap,
+      });
+      const ms = performance.now() - t0;
+      const bad = compare(d, ev.out);
+      if (d.background !== num(ev.out.background)) bad.push(`background ${d.background} vs ${ev.out.background}`);
+      if (d.noise !== num(ev.out.noise)) bad.push(`noise ${d.noise} vs ${ev.out.noise}`);
+      rows.push(
+        row(
+          "detections",
+          frame.id,
+          bad.length === 0,
+          `detect_stars ${w}x${h} fwhm ${a.fwhm}: ${d.x.length} ${bad.length ? `differs: ${bad.join(", ")}` : "identical"}; ${ms.toFixed(0)} ms`,
+        ),
+      );
+    }
+    const lf = events(frame, "detections", "load_frame")[0];
+    const plane = events(frame, "decode", "read_image")[0]?.out.plane;
+    if (lf && plane && !lf.args.mask) {
+      const g = cached(plane) as Float32Array;
+      const [h, w] = plane.shape;
+      const t0 = performance.now();
+      const fr = detectFrame(g, w, h, { fwhm: lf.args.fwhm, tiles: lf.args.tiles });
+      const ms = performance.now() - t0;
+      const o = lf.out;
+      const bad = compare(fr.detections, o.detections);
+      const info = o.info;
+      for (const k of ["fwhm", "presmooth_sigma", "fwhm_raw", "fwhm_measured", "fwhm_measured_n"] as const) {
+        if (k in info && (fr.info as any)[k] !== info[k]) bad.push(`${k} ${(fr.info as any)[k]} vs ${info[k]}`);
+      }
+      if (fr.info.detect_kwargs.boxSize !== info.detect_kwargs.box_size) bad.push("box_size");
+      if (!fr.disc.every((v, i) => v === o.frame.disc[i])) bad.push("disc");
+      rows.push(
+        row(
+          "detections",
+          frame.id,
+          bad.length === 0,
+          `load_frame: ${fr.detections.x.length} detections, fwhm ${fr.info.fwhm} ${bad.length ? `differs: ${bad.join(", ")}` : "identical"}; ${ms.toFixed(0)} ms (Python ${info.detect_s} s)`,
         ),
       );
     }

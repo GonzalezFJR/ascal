@@ -78,16 +78,57 @@ function maxLine(
   before: number,
   after: number,
   cval: number,
+  scratch: MaxScratch,
 ): void {
-  // simple O(n * size); the windows used (<= 2.5 FWHM) are small
-  for (let i = 0; i < n; i++) {
-    let m = -Infinity;
-    for (let k = i - before; k <= i + after; k++) {
-      const v = k < 0 || k >= n ? cval : src[off + k * stride];
-      if (v > m || Number.isNaN(v)) m = v;
-      if (Number.isNaN(m)) break;
+  const k = before + after + 1;
+  const m = n + k - 1;
+  const { p, g, hh } = scratch.get(m);
+  let nan = Number.isNaN(cval);
+  for (let j = 0; j < m; j++) {
+    const i = j - before;
+    const v = i < 0 || i >= n ? cval : src[off + i * stride];
+    if (Number.isNaN(v)) nan = true;
+    p[j] = v;
+  }
+  if (nan) {
+    // NaN: the plain scan (any NaN in the window gives NaN)
+    for (let i = 0; i < n; i++) {
+      let mx = Number.NEGATIVE_INFINITY;
+      for (let j = i; j < i + k; j++) {
+        const v = p[j];
+        if (v > mx || Number.isNaN(v)) mx = v;
+        if (Number.isNaN(mx)) break;
+      }
+      dst[off + i * stride] = mx;
     }
-    dst[off + i * stride] = m;
+    return;
+  }
+  // van Herk / Gil-Werman: prefix maxima g and suffix maxima hh inside blocks of k samples
+  for (let b0 = 0; b0 < m; b0 += k) {
+    const b1 = Math.min(b0 + k, m);
+    g[b0] = p[b0];
+    for (let j = b0 + 1; j < b1; j++) g[j] = p[j] > g[j - 1] ? p[j] : g[j - 1];
+    hh[b1 - 1] = p[b1 - 1];
+    for (let j = b1 - 2; j >= b0; j--) hh[j] = p[j] > hh[j + 1] ? p[j] : hh[j + 1];
+  }
+  for (let i = 0; i < n; i++) {
+    const a = hh[i];
+    const b = g[i + k - 1];
+    dst[off + i * stride] = a > b ? a : b;
+  }
+}
+
+class MaxScratch {
+  p = new Float64Array(0);
+  g = new Float64Array(0);
+  hh = new Float64Array(0);
+  get(m: number) {
+    if (this.p.length < m) {
+      this.p = new Float64Array(m);
+      this.g = new Float64Array(m);
+      this.hh = new Float64Array(m);
+    }
+    return this;
   }
 }
 
@@ -101,9 +142,10 @@ export function maximumFilter(img: Image, sy: number, sx: number, cval = 0.0): F
   // origin 0: the window is [i - size//2, i - size//2 + size - 1]
   const tmp = make(w * h);
   // scipy filters the axes in order: axis 0 (columns) first, then axis 1 (rows)
-  for (let x = 0; x < w; x++) maxLine(data, tmp, x, w, h, sy >> 1, sy - 1 - (sy >> 1), cval);
+  const sc = new MaxScratch();
+  for (let x = 0; x < w; x++) maxLine(data, tmp, x, w, h, sy >> 1, sy - 1 - (sy >> 1), cval, sc);
   const out = make(w * h);
-  for (let y = 0; y < h; y++) maxLine(tmp, out, y * w, 1, w, sx >> 1, sx - 1 - (sx >> 1), cval);
+  for (let y = 0; y < h; y++) maxLine(tmp, out, y * w, 1, w, sx >> 1, sx - 1 - (sx >> 1), cval, sc);
   return out;
 }
 

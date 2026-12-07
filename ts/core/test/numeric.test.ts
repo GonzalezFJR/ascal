@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { gaussModel } from "../src/detect/stars.ts";
 import { fillMeshIDW } from "../src/numeric/idw.ts";
 import { KDTree } from "../src/numeric/kdtree.ts";
 import { curveFit } from "../src/numeric/lm.ts";
@@ -36,42 +37,17 @@ describe("cKDTree", () => {
 describe("curve_fit (MINPACK lmdif)", () => {
   const cases = expected<any[]>("lm");
   const half = 8;
-  const xx: number[] = [];
-  const yy: number[] = [];
-  for (let y = -half; y <= half; y++)
-    for (let x = -half; x <= half; x++) {
-      xx.push(x);
-      yy.push(y);
-    }
-  const gauss = (p: Float64Array) =>
-    xx.map((x, i) => {
-      const dx = x - p[1];
-      const dy = yy[i] - p[2];
-      return p[0] * Math.exp(-(dx * dx + dy * dy) / (2 * p[3] * p[3])) + p[4];
-    });
+  // glibc's exp (numeric/libm.ts), as np.exp: the fits are bit-identical
+  const gauss = gaussModel(half);
 
-  // estimate_fwhm keeps a fit when p[0] > 0, 0.4 < |sigma| < half / 2 and the centre is within 2 px
-  const accepted = (p: ArrayLike<number>) =>
-    p[0] > 0 && Math.abs(p[3]) > 0.4 && Math.abs(p[3]) < half / 2 && Math.hypot(p[1], p[2]) < 2;
-
-  it("same outcome and acceptance; accepted fits agree to 1e-6, nfev ±1", () => {
-    let worst = 0;
-    let nAccepted = 0;
+  it("every fit bit-identical (popt, nfev), failures included", () => {
     for (const c of cases) {
       const r = curveFit(gauss, arr(c.c), arr(c.p0), c.maxfev);
       expect(r === null).toBe(c.p === null);
       if (r === null) continue;
-      const p = arr(c.p);
-      expect(accepted(r.popt)).toBe(accepted(p));
-      if (!accepted(p)) continue; // pure-noise fits are ill-conditioned: 1-ulp differences in exp grow
-      nAccepted++;
-      for (let i = 0; i < 5; i++) worst = Math.max(worst, Math.abs(r.popt[i] - p[i]) / Math.max(1, Math.abs(p[i])));
-      // ier may switch between 2 (xtol) and 3 (ftol and xtol): both are success
-      expect(Math.abs(r.nfev - c.nfev)).toBeLessThanOrEqual(1);
+      expect(same(r.popt, arr(c.p))).toBe(true);
+      expect(r.nfev).toBe(c.nfev);
     }
-    expect(nAccepted).toBeGreaterThan(30);
-    // V8's exp differs from glibc's in the last bit; the measured FWHM tolerance is 0.1 %
-    expect(worst).toBeLessThan(1e-6);
   });
 });
 

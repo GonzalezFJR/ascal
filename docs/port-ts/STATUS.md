@@ -4,8 +4,10 @@ Plan: [`PLAN.md`](PLAN.md). Update this file at the end of every work session.
 
 ## Current phase
 
-**Phase 4 — input: done on the examples and on synthetic files; real raw frames and the test set pending.**
-Phases 0–3 are done for the 3 committed examples. Next: Phase 5 (detection). The test-set part of Phase 0 is
+**Phase 5 — detection: in progress.** sky disc, Background2D, DAOStarFinder, `detect_stars` (tiled included),
+`estimate_fwhm` and the image part of `load_frame` are bit-identical on the 3 examples. Left: the Hough disc
+candidates (`robust_disc_candidates`, used by `disc_hypotheses`). Phases 0–4 are done for the 3 committed examples
+(Phase 4: real raw frames pending). The test-set part of Phase 0 is
 pending: the test set is not on the machine used on 2026-12-07 (see below). The Phase 3 exit criterion (TRF on every
 `refine.json` fit) passes with a redefined tolerance that needs Xuan's approval (see "Fit tolerance").
 
@@ -69,6 +71,11 @@ from `ts/parity/unit/make_unit.py`).
 | fit (TRF) | PASS (tolerance pending approval) | pending | 99 fits of `refine`/`robust_fit`: max 2.4e-4 px, all within max(1e-5, 4 × noise), max d/noise 2.43; nfev ±1 |
 | decode | PASS (JPEG, sha256 of the float32 plane) | pending | see "Input" below for the other formats |
 | time | PASS | pending | every `read_exif` and `frame_time` call of the run |
+| disc | PASS | pending | `sky_disc` and the detection mask (`disc_mask`) identical |
+| background | PASS | pending | every Background2D call: box statistics, meshes, medians, full background identical (0.8–0.9 s per 12 Mpx frame) |
+| daofind | PASS | pending | every DAOStarFinder call (9): all columns identical (x, y, sharpness, roundness1/2, peak, flux); mag and daofind_mag are not ported (unused) |
+| fwhm | PASS | pending | every `curve_fit` of `estimate_fwhm` (1238): popt, nfev and ier identical; `estimate_fwhm` identical |
+| detections | PASS | pending | every `detect_stars` call and `load_frame` from the decoded plane: detections, background, noise, FWHM, box size identical. TS 5.6–6.2 s vs Python 6.5–6.8 s per 12 Mpx frame (single thread) |
 
 Numerical primitives (`npm test`, expected values from `make_unit.py`, synthetic inputs):
 
@@ -80,7 +87,9 @@ Numerical primitives (`npm test`, expected values from `make_unit.py`, synthetic
 | `ndimage.convolve` (constant), `maximum_filter` (box), `generic_filter(nanmedian, 3×3, NaN)` | `numeric/ndimage.ts` | identical |
 | B-spline prefilter (reflect) and photutils' zoom interpolator (`grid_mode`, crop, clip) | `numeric/ndimage.ts` | coefficients ≤ 1e-12; output identical (float32) |
 | Background2D mesh IDW fill (`ShepardIDWInterpolator`, 10 neighbours) | `numeric/idw.ts` | identical |
-| `curve_fit` (MINPACK `lmdif`) on 60 synthetic star cut-outs | `numeric/lm.ts` | same outcome and acceptance; accepted fits ≤ 1e-6 relative, nfev ±1 |
+| `curve_fit` (MINPACK `lmdif`) on 60 synthetic star cut-outs | `numeric/lm.ts` | identical popt and nfev (with glibc's exp) |
+| glibc `exp` (FMA variant) and float64 `fma` | `numeric/libm.ts` | identical to `np.exp` on 641 000 values and to libm's `fma` on 200 000 triples |
+| DAOStarFinder kernel, catalog; `detect_stars` with tiles; `estimate_fwhm` (synthetic star fields) | `detect/daofind.ts`, `detect/stars.ts` | identical |
 
 ### Input (Phase 4)
 
@@ -120,12 +129,42 @@ see the feasibility notes) move the solution along the flat valley. The parity s
 for each fit (in TS, with the same 8 patterns) and accepts `max(1e-5 px, 4 × noise)`. All 99 fits pass with
 d/noise ≤ 2.43; the largest difference is 2.4e-4 px, 600 times below the end-to-end model tolerance (0.15 px).
 
+### Notes from Phase 5
+
+- **np.exp is glibc's exp, and V8's Math.exp differs from it** in about a quarter of the DAOStarFinder kernel
+  values. `numeric/libm.ts` ports glibc 2.39's `exp` as the IFUNC selects it on CPUs with FMA and AVX2
+  (`__exp_fma`): the contractions were read from the disassembly, the table and constants extracted from
+  `libm.so.6`. JS has no `Math.fma`; `fma()` uses error-free transformations and corrects the one case they get
+  wrong (an exact tie in the high part), with a BigInt path near overflow and underflow. 0.19 µs per `exp`.
+  With it, every `curve_fit` of `estimate_fwhm` is bit-identical. **The reference is CPU-dependent:** on a CPU
+  without FMA glibc picks the SSE2 copy, and its results can differ in the last bit. The same holds for OpenCV's
+  GaussianBlur (vector code with FMA on AVX2 machines, see below).
+- numpy's reductions, measured: a sum over `axis=(1, 2)` of a cut-out stack is a pairwise sum over the C-order
+  pixels of each cut-out, even for non-contiguous slices (the iterator buffers them); a single-axis sum is pairwise
+  along the inner axis and sequential along an outer one.
+- NEP 50 matters in DAOStarFinder: `roundness1` is float32, so the Python bounds (−0.7, 0.7) are cast to float32
+  before comparing. The same happens to `c.max() >= saturation` in `estimate_fwhm` (a float32 scalar against a
+  Python float), and `c.max() - b0` is a float32 starting value of `curve_fit`.
+- photutils 3.0 finds peaks with `min_separation = 2.5 fwhm` (`_fast_circular_peaks`: two box maximum filters
+  and a ring check), not with the kernel footprint. With a non-integer radius, `np.arange(-r, r + 1)` gives an
+  even, asymmetric footprint; the port follows it.
+- `maximum_filter` now uses van Herk/Gil-Werman (scipy's result for non-NaN data; lines with NaN keep the plain
+  scan). It was 10× slower before.
+- GaussianBlur float32 (presmooth, sky disc): the per-loop FMA model of OpenCV's vector and scalar loops on this
+  CPU (AVX2) is in `cv/gauss.ts`. findContours (OpenCV 5's `contours_new.cpp`) and minEnclosingCircle (float32
+  Welzl with `cv::RNG` shuffling) are ports of the C++.
+- `load_frame` with `presmooth="auto"` measures the FWHM twice on the same plane when no smoothing is applied;
+  the port reuses the first measurement (same result).
+- Tiled detection (above 16 Mpx) is covered by the synthetic unit cases only: no committed example is that large.
+
 ## Open questions for Xuan
 
 - The test set must be run on the laptop (see above).
 - Real camera raw files (the DFN NEF and any other format the users send) to close the raw decode row.
 - `git push` from this machine returns 403: a token is needed.
 - Approve the fit tolerance `max(1e-5 px, 4 × noise)` instead of a flat 1e-5 px (see "Fit tolerance").
+- The reference depends on the CPU (glibc's exp and OpenCV's blur use FMA on AVX2 machines): the dumps should be
+  made on a machine with AVX2 + FMA, as this one (i5-12400F).
 
 ## Notes from Phase 3 (things the plan got wrong or did not say)
 
@@ -166,3 +205,8 @@ Both are harmless and were left as they are (PLAN §0 rule 1):
   (`ndimage.ts`), Shepard IDW (`idw.ts`). Everything except the two fitters is bit-identical on the unit cases.
 - 2026-12-07 — Phase 4: `ts/io` (JPEG wasm, PNG, TIFF subset, FITS, LibRaw wasm, EXIF, time). Bit-identical on
   71 synthetic files and on the decode and time stages of the 3 examples.
+- 2026-12-07 — Phase 5 (part 1): sky disc (resize, GaussianBlur, findContours, minEnclosingCircle) and
+  Background2D, bit-identical on the 3 examples.
+- 2026-12-07 — Phase 5 (part 2): glibc exp and fma (`libm.ts`), DAOStarFinder (`daofind.ts`), `detect_stars`,
+  tiles, `estimate_fwhm` (`stars.ts`), `load_frame`'s image part and `redetect` (`frame.ts`). Bit-identical on the 3
+  examples and on synthetic star fields.

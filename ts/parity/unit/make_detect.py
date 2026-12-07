@@ -15,7 +15,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from make_unit import L, write  # noqa: E402
 
-from ascal.detect import disc_mask, sky_disc  # noqa: E402
+from ascal.detect import detect_stars, disc_mask, estimate_fwhm, sky_disc  # noqa: E402
 
 
 def sha(a):
@@ -149,9 +149,93 @@ def disc_cases():
     return out
 
 
+def synth_stars(w, h, n, bg=100, wide=1):
+    """Integer recipe shared with core/test/stars.test.ts: a sloped, textured background and n rational-profile
+    stars at half-pixel positions (doubled coordinates), some on the edges. ``wide`` widens the profiles."""
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.int64)
+    v = bg + (xx * 31 + yy * 17) % 13 + xx // 50 - yy // 70
+    for k in range(n):
+        sx2 = (k * 7919 * 13 + 5) % (2 * w + 6) - 3
+        sy2 = (k * 104729 * 7 + 11) % (2 * h + 6) - 3
+        b = 40 + (k * 37) % 200
+        s = (2 + k % 3) * wide
+        d2 = (2 * xx - sx2) ** 2 + (2 * yy - sy2) ** 2
+        v = v + b * 256 // (256 + (64 // s) * d2 // s)
+    return v.astype(np.float32)
+
+
+def kernel_dao_cases():
+    from photutils.detection.core import _StarFinderKernel
+    out = []
+    for f in (4.0, 4.55, 6.0, 5.2, 7.33, 12.0, 2.5):
+        k = _StarFinderKernel(f)
+        out.append({"fwhm": f, "shape": list(k.shape), "mask": k.mask.ravel().tolist(), "n_pixels": int(k.n_pixels),
+                    "unmasked": L(k.gaussian_kernel_unmasked), "data": L(k.data), "rel_err": float(k.rel_err),
+                    "x_sigma": float(k.x_sigma)})
+    return out
+
+
+def exp_cases(rng):
+    x = np.concatenate([rng.uniform(-3, 0, 400), rng.uniform(-40, 40, 400), rng.uniform(-745, -700, 50),
+                        rng.uniform(700, 709.7, 50), rng.uniform(-1e-12, 1e-12, 20), [0.0, -0.0, 1e-300, -1e-300,
+                        709.78, -745.2, -746.0, 710.0]])
+    return {"x": L(x), "exp": L(np.exp(x))}
+
+
+def daofind_cases():
+    from photutils.detection import DAOStarFinder
+    out = []
+    cols = ("x_centroid", "y_centroid", "sharpness", "roundness1", "roundness2", "peak", "flux")
+    for (w, h, n, wide, fwhm, thr, sharp, rnd) in [
+            (160, 120, 40, 1, 4.0, 30.0, (0.2, 1.0), (-0.7, 0.7)),
+            (160, 120, 40, 1, 4.55, 30.0, (0.2, 1.0), (-0.7, 0.7)),
+            (200, 150, 50, 2, 6.0, 20.0, (0.0, 2.0), (-2.0, 2.0)),
+            (240, 200, 30, 3, 12.0, 15.0, (0.2, 1.0), (-1.0, 1.0)),
+            (101, 77, 25, 1, 5.2, 10.0, None, None)]:
+        v = synth_stars(w, h, n, wide=wide) - np.float32(100)
+        t = DAOStarFinder(fwhm=fwhm, threshold=thr, sharpness_range=sharp, roundness_range=rnd)(v)
+        rec = {"w": w, "h": h, "n": n, "wide": wide, "fwhm": fwhm, "threshold": thr, "sharpness_range": sharp,
+               "roundness_range": rnd, "gray_sha256": sha(synth_stars(w, h, n, wide=wide))}
+        for c in cols:
+            rec[c] = [] if t is None else L(np.asarray(t[c]))
+        out.append(rec)
+    return out
+
+
+def stars_cases():
+    out = []
+    for (w, h, n, wide, kw, disc) in [
+            (300, 220, 120, 1, {"fwhm": 4.0, "box_size": 32}, None),
+            (300, 220, 120, 1, {"fwhm": 4.0, "box_size": 32, "tiles": 2, "overlap": 16}, (150, 110, 105)),
+            (257, 263, 90, 2, {"fwhm": 6.0, "threshold_sigma": 5.0, "box_size": 40, "tiles": 3, "overlap": 20},
+             (128, 131, 140)),
+            (240, 180, 70, 2, {"fwhm": 6.0, "threshold_sigma": 5.0, "sharpness": (0.0, 2.0), "roundness": (-2.0, 2.0),
+                               "box_size": 30}, (120, 90, 80))]:
+        g = synth_stars(w, h, n, wide=wide)
+        mask = None if disc is None else disc_mask(g.shape, *disc, margin=0.02 * disc[2])
+        d = detect_stars(g, mask=mask, **kw)
+        rec = {"w": w, "h": h, "n": n, "wide": wide, "kw": {k: list(v) if isinstance(v, tuple) else v
+                                                             for k, v in kw.items()},
+               "disc": None if disc is None else list(disc), "x": L(d.x), "y": L(d.y), "flux": L(d.flux),
+               "peak": L(d.peak), "background": float(d.background), "noise": float(d.noise)}
+        out.append(rec)
+    return out
+
+
+def fwhm_cases():
+    out = []
+    for (w, h, n, wide, disc) in [(400, 360, 300, 1, (200, 180, 190)), (420, 400, 260, 2, (215, 190, 200)),
+                                  (300, 300, 150, 1, (40, 290, 170))]:
+        g = synth_stars(w, h, n, wide=wide)
+        f, k = estimate_fwhm(g, disc, n_stars=40)
+        out.append({"w": w, "h": h, "n": n, "wide": wide, "disc": list(disc), "fwhm": f, "n_fit": k})
+    return out
+
+
 if __name__ == "__main__":
     rng = np.random.default_rng(5)
     write("detect", {"resize": resize_cases(rng), "blur": blur_cases(rng), "kernel": kernel_cases(),
                      "contours": contour_cases(rng), "circle": circle_cases(rng), "disc": disc_cases(),
-                     "background": background_cases()})
+                     "background": background_cases(), "dao_kernel": kernel_dao_cases(), "exp": exp_cases(rng),
+                     "daofind": daofind_cases(), "stars": stars_cases(), "fwhm": fwhm_cases()})
     print((Path(__file__).parent / "expected" / "detect.json.gz").stat().st_size, "bytes")
