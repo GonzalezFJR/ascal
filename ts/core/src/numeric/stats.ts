@@ -173,12 +173,45 @@ export function medianOfF32(values: ArrayLike<number>, opts: { nan?: boolean } =
   }
   if (n === 0) return Number.NaN;
   const h = n >> 1;
+  if (n > RADIX_MIN) {
+    // large samples (the MAD of a whole frame): exact selection by radix on the float32 bits
+    const hi = radixSelectF32(buf, n, h);
+    return n % 2 ? hi : f32(f32(radixSelectF32(buf, n, h - 1) + hi) / 2);
+  }
   if (n % 2) return select(buf, n, h);
   const hi = select(buf, n, h);
   // after selecting h, the elements below h are <= a[h]: the (h-1)-th is their maximum
   let lo = -Infinity;
   for (let i = 0; i < h; i++) if (buf[i] > lo) lo = buf[i];
   return f32(f32(lo + hi) / 2);
+}
+
+const RADIX_MIN = 100_000;
+
+/**
+ * k-th smallest of n float32 values (no NaN) by a two-pass radix selection on order-preserving keys of their bits:
+ * linear time, and the value is exactly the one any selection or sort gives. Does not reorder `a`.
+ */
+export function radixSelectF32(a: Float32Array, n: number, k: number): number {
+  const u = new Uint32Array(a.buffer, a.byteOffset, n);
+  // key: flip all bits of negatives, the sign bit of positives
+  const key = (b: number) => (b & 0x80000000 ? ~b : b | 0x80000000) >>> 0;
+  const hist = new Uint32Array(65536);
+  for (let i = 0; i < n; i++) hist[key(u[i]) >>> 16]++;
+  let hiBin = 0;
+  let below = 0;
+  while (below + hist[hiBin] <= k) below += hist[hiBin++];
+  hist.fill(0);
+  for (let i = 0; i < n; i++) {
+    const kk = key(u[i]);
+    if (kk >>> 16 === hiBin) hist[kk & 0xffff]++;
+  }
+  let lo = 0;
+  while (below + hist[lo] <= k) below += hist[lo++];
+  const kk = ((hiBin << 16) | lo) >>> 0;
+  const bits = kk & 0x80000000 ? kk & 0x7fffffff : ~kk >>> 0;
+  const out = new Float32Array(new Uint32Array([bits]).buffer);
+  return out[0];
 }
 
 /** np.nanmedian of float64 values (two middle values averaged in float64). */

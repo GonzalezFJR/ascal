@@ -7,7 +7,15 @@ import { gaussianBlurF32 } from "../cv/gauss.ts";
 import { clip, pyRound, rint } from "../numeric/pymath.ts";
 import type { Instant } from "../time.ts";
 import { type Disc, discMask, skyDisc } from "./disc.ts";
-import { type Detections, type DetectOptions, detectionFwhm, detectStars, estimateFwhm } from "./stars.ts";
+import {
+  type Detections,
+  type DetectOptions,
+  detectionFwhm,
+  detectStars,
+  detectTiledAsync,
+  estimateFwhm,
+  type TileJob,
+} from "./stars.ts";
 
 /** Above this many pixels, "auto" detection runs in 3 x 3 tiles. */
 export const AUTO_TILES_PIXELS = 16e6;
@@ -46,8 +54,16 @@ export interface FrameOptions {
   detect?: Omit<DetectOptions, "mask" | "fwhm" | "tiles">;
 }
 
-/** load_frame after read_image and frame_time. */
-export function detectFrame(gray0: Float32Array, w: number, h: number, opts: FrameOptions = {}): DetectedFrame {
+interface Prepared {
+  gray: Float32Array;
+  disc: Disc;
+  info: Partial<FrameInfo>;
+  kw: DetectKwargs;
+  mask: Uint8Array;
+}
+
+/** load_frame up to the star detection: sky disc, pre-smoothing, FWHM, mask and detection arguments. */
+function prepareFrame(gray0: Float32Array, w: number, h: number, opts: FrameOptions): Prepared {
   let gray = gray0;
   const fwhmOpt = opts.fwhm ?? "auto";
   const disc = skyDisc(gray, w, h, config.get("disc"));
@@ -84,9 +100,45 @@ export function detectFrame(gray0: Float32Array, w: number, h: number, opts: Fra
   const kw: DetectKwargs = { ...opts.detect, tiles: Math.trunc(tiles), fwhm };
   if (config.get("box_scale") && kw.boxSize === undefined)
     kw.boxSize = clip(rint((128 * ((2 * disc[2]) / Math.PI)) / config.REF_F), 24, 256);
-  const detections = detectStars(gray, w, h, { ...kw, mask });
-  Object.assign(info, { fwhm, detect_kwargs: kw, n_detections: detections.x.length });
-  return { width: w, height: h, disc, detections, gray, info: info as FrameInfo, mask: opts.mask ?? null };
+  return { gray, disc, info, kw, mask };
+}
+
+function finishFrame(p: Prepared, w: number, h: number, detections: Detections, opts: FrameOptions): DetectedFrame {
+  Object.assign(p.info, { fwhm: p.kw.fwhm, detect_kwargs: p.kw, n_detections: detections.x.length });
+  return {
+    width: w,
+    height: h,
+    disc: p.disc,
+    detections,
+    gray: p.gray,
+    info: p.info as FrameInfo,
+    mask: opts.mask ?? null,
+  };
+}
+
+/** load_frame after read_image and frame_time. */
+export function detectFrame(gray0: Float32Array, w: number, h: number, opts: FrameOptions = {}): DetectedFrame {
+  const p = prepareFrame(gray0, w, h, opts);
+  return finishFrame(p, w, h, detectStars(p.gray, w, h, { ...p.kw, mask: p.mask }), opts);
+}
+
+/**
+ * detectFrame with the tiles of a large frame detected by `runTile` (parallel workers in the browser), at most
+ * `concurrency` at a time: the same result as detectFrame.
+ */
+export async function detectFrameAsync(
+  gray0: Float32Array,
+  w: number,
+  h: number,
+  opts: FrameOptions,
+  runTile: (job: TileJob, opts: DetectOptions) => Promise<Detections>,
+  concurrency: number,
+): Promise<DetectedFrame> {
+  const p = prepareFrame(gray0, w, h, opts);
+  const o = { ...p.kw, mask: p.mask };
+  const det =
+    p.kw.tiles > 1 ? await detectTiledAsync(p.gray, w, h, o, runTile, concurrency) : detectStars(p.gray, w, h, o);
+  return finishFrame(p, w, h, det, opts);
 }
 
 /** Frame.redetect(fwhm): the detection again with another kernel FWHM, in place, on the plane load_frame used. */

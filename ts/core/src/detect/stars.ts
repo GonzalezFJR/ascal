@@ -76,18 +76,22 @@ export function detectStars(gray: Float32Array, w: number, h: number, opts: Dete
   }
   if (config.get("noise") === "mad" && anyInside) {
     // Background2D's rms includes the large-scale gradient inside each box: use the residual
-    const r: number[] = [];
-    for (let i = 0; i < n; i++) if (inside[i] && Number.isFinite(data[i])) r.push(data[i]);
-    if (r.length) {
+    let m = 0;
+    for (let i = 0; i < n; i++) if (inside[i] && Number.isFinite(data[i])) m++;
+    const r = new Float32Array(m);
+    for (let i = 0, k = 0; i < n; i++) if (inside[i] && Number.isFinite(data[i])) r[k++] = data[i];
+    if (m) {
       const med = medianOfF32(r);
-      const dev = Float32Array.from(r, (v) => Math.abs(f32(v - med)));
-      noise = Math.max(1.4826 * medianOfF32(dev), 1e-3);
+      for (let i = 0; i < m; i++) r[i] = Math.abs(f32(r[i] - med));
+      noise = Math.max(1.4826 * medianOfF32(r), 1e-3);
     } else noise = Math.max(noise, 1e-3);
   }
   let background = 0.0;
   if (anyInside) {
-    const v: number[] = [];
-    for (let i = 0; i < n; i++) if (inside[i]) v.push(bg[i]);
+    let m = 0;
+    for (let i = 0; i < n; i++) if (inside[i]) m++;
+    const v = new Float32Array(m);
+    for (let i = 0, k = 0; i < n; i++) if (inside[i]) v[k++] = bg[i];
     background = medianOfF32(v);
   }
   for (let i = 0; i < n; i++) if (!inside[i]) data[i] = 0.0;
@@ -108,16 +112,25 @@ export function detectStars(gray: Float32Array, w: number, h: number, opts: Dete
   };
 }
 
-/**
- * _detect_tiled: tiles x tiles overlapping pieces (overlap px), each detected alone; a source belongs to the tile
- * whose core contains it. Background and noise are the medians over the tiles with detections.
- */
-export function detectTiled(gray: Float32Array, w: number, h: number, opts: DetectOptions): Detections {
+/** One tile of _detect_tiled: the sub-image, its mask and where its core lies in the frame. */
+export interface TileJob {
+  sub: Float32Array;
+  width: number;
+  height: number;
+  mask: Uint8Array | null;
+  x0: number;
+  y0: number;
+  /** core: [ax, bx) x [ay, by) in frame pixels */
+  core: [number, number, number, number];
+}
+
+/** The tiles of _detect_tiled (tiles x tiles pieces with `overlap` px), skipping tiles without mask pixels. */
+export function tileJobs(gray: Float32Array, w: number, h: number, opts: DetectOptions): TileJob[] {
   const tiles = opts.tiles ?? 1;
   const overlap = opts.overlap ?? 96;
   const xs = Array.from(linspace(0, w, tiles + 1), Math.trunc);
   const ys = Array.from(linspace(0, h, tiles + 1), Math.trunc);
-  const parts: Detections[] = [];
+  const jobs: TileJob[] = [];
   for (let j = 0; j < tiles; j++) {
     for (let i = 0; i < tiles; i++) {
       const x0 = Math.max(0, xs[i] - overlap);
@@ -141,24 +154,42 @@ export function detectTiled(gray: Float32Array, w: number, h: number, opts: Dete
       }
       const sub = new Float32Array(tw * th);
       for (let y = 0; y < th; y++) sub.set(gray.subarray((y0 + y) * w + x0, (y0 + y) * w + x1), y * tw);
-      const d = detectStars(sub, tw, th, { ...opts, mask: subMask, tiles: 1 });
-      if (d.x.length === 0) continue;
-      const keep: number[] = [];
-      for (let k = 0; k < d.x.length; k++) {
-        const gx = d.x[k] + x0;
-        const gy = d.y[k] + y0;
-        if (gx >= xs[i] && gx < xs[i + 1] && gy >= ys[j] && gy < ys[j + 1]) keep.push(k);
-      }
-      parts.push({
-        x: Float64Array.from(keep, (k) => d.x[k] + x0),
-        y: Float64Array.from(keep, (k) => d.y[k] + y0),
-        flux: Float64Array.from(keep, (k) => d.flux[k]),
-        peak: Float64Array.from(keep, (k) => d.peak[k]),
-        background: d.background,
-        noise: d.noise,
-      });
+      jobs.push({ sub, width: tw, height: th, mask: subMask, x0, y0, core: [xs[i], xs[i + 1], ys[j], ys[j + 1]] });
     }
   }
+  return jobs;
+}
+
+/** The detection options of one tile (the frame's options with the tile's mask and no further tiling). */
+export function tileOptions(opts: DetectOptions, job: TileJob): DetectOptions {
+  return { ...opts, mask: job.mask, tiles: 1 };
+}
+
+/**
+ * The merge of _detect_tiled: each tile keeps the sources whose frame position falls in its core; background and noise
+ * are the medians over the tiles with detections.
+ */
+export function mergeTiles(jobs: TileJob[], results: Detections[]): Detections {
+  const parts: Detections[] = [];
+  jobs.forEach((job, t) => {
+    const d = results[t];
+    if (d.x.length === 0) return;
+    const [ax, bx, ay, by] = job.core;
+    const keep: number[] = [];
+    for (let k = 0; k < d.x.length; k++) {
+      const gx = d.x[k] + job.x0;
+      const gy = d.y[k] + job.y0;
+      if (gx >= ax && gx < bx && gy >= ay && gy < by) keep.push(k);
+    }
+    parts.push({
+      x: Float64Array.from(keep, (k) => d.x[k] + job.x0),
+      y: Float64Array.from(keep, (k) => d.y[k] + job.y0),
+      flux: Float64Array.from(keep, (k) => d.flux[k]),
+      peak: Float64Array.from(keep, (k) => d.peak[k]),
+      background: d.background,
+      noise: d.noise,
+    });
+  });
   if (!parts.length) return empty();
   const cat = (key: "x" | "y" | "flux" | "peak") => {
     const out = new Float64Array(parts.reduce((s, p) => s + p[key].length, 0));
@@ -177,6 +208,43 @@ export function detectTiled(gray: Float32Array, w: number, h: number, opts: Dete
     background: median(parts.map((p) => p.background)),
     noise: median(parts.map((p) => p.noise)),
   };
+}
+
+/**
+ * _detect_tiled: tiles x tiles overlapping pieces (overlap px), each detected alone; a source belongs to the tile
+ * whose core contains it. Background and noise are the medians over the tiles with detections.
+ */
+export function detectTiled(gray: Float32Array, w: number, h: number, opts: DetectOptions): Detections {
+  const jobs = tileJobs(gray, w, h, opts);
+  return mergeTiles(
+    jobs,
+    jobs.map((j) => detectStars(j.sub, j.width, j.height, tileOptions(opts, j))),
+  );
+}
+
+/**
+ * _detect_tiled with the tiles detected by `run` (for example in parallel workers, as Python's process pool does),
+ * at most `concurrency` at a time. Same result as detectTiled.
+ */
+export async function detectTiledAsync(
+  gray: Float32Array,
+  w: number,
+  h: number,
+  opts: DetectOptions,
+  run: (job: TileJob, opts: DetectOptions) => Promise<Detections>,
+  concurrency = 3,
+): Promise<Detections> {
+  const jobs = tileJobs(gray, w, h, opts);
+  const results: Detections[] = new Array(jobs.length);
+  let next = 0;
+  const lane = async () => {
+    while (next < jobs.length) {
+      const t = next++;
+      results[t] = await run(jobs[t], tileOptions(opts, jobs[t]));
+    }
+  };
+  await Promise.all(Array.from({ length: Math.max(1, Math.min(concurrency, jobs.length)) }, lane));
+  return mergeTiles(jobs, results);
 }
 
 /** Python slice [start:stop] on a length-n axis: the [begin, end) actually taken. */

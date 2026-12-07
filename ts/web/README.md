@@ -4,12 +4,12 @@ The browser version of the ascal web app. The calibration runs in a Web Worker w
 (`@ascal/core`, `@ascal/io`); the image never leaves the computer. The UI is the one of the Python service
 (`ascal/web/static/`), with the server calls replaced:
 
-| Python service | Here |
-|---|---|
-| `api/config` | constants in `src/app.js` |
-| `api/exif` | `readTimestamp` in `src/local.ts` (EXIF, FITS header, file name) |
-| `api/jobs` + polling | `startJob` in `src/local.ts`: a module worker (`src/worker.ts`) running `src/job.ts`, which posts the progress lines and the result; **Cancel** terminates it |
-| `api/examples/<id>/...` | static files in `examples/<id>/` |
+| Python service          | Here                                                                                                                                                          |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `api/config`            | constants in `src/app.js`                                                                                                                                     |
+| `api/exif`              | `readTimestamp` in `src/local.ts` (EXIF, FITS header, file name)                                                                                              |
+| `api/jobs` + polling    | `startJob` in `src/local.ts`: a module worker (`src/worker.ts`) running `src/job.ts`, which posts the progress lines and the result; **Cancel** terminates it |
+| `api/examples/<id>/...` | static files in `examples/<id>/`                                                                                                                              |
 
 `src/job.ts` is the port of `ascal/web/worker.py` (`main`, `_display_image`) and is also run by Node to precompute the
 examples, so both use the same code.

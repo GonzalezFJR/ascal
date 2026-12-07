@@ -11,7 +11,7 @@ import { type Catalog, loadCatalog, skyStars } from "./catalog.ts";
 import * as config from "./config.ts";
 import { distanceChamferF32 } from "./cv/distance.ts";
 import { type Frame, redetect } from "./detect/frame.ts";
-import { discHypotheses } from "./detect/hough.ts";
+import { discHypothesesLazy } from "./detect/hough.ts";
 import { detectionOrder } from "./detect/stars.ts";
 import { fit } from "./fit.ts";
 import { associate } from "./match.ts";
@@ -118,6 +118,7 @@ export function rasterPose(
   const shifts = arange(-shiftMax, shiftMax + 1e-9, tol);
   const S = shifts.length;
   const tolf = f32(tol);
+  const hitMap = Uint8Array.from(dm.d, (v) => (v <= tolf ? 1 : 0));
   const cands: PoseCell[] = [];
   for (const fs of arange(0.7, 1.36, 0.03)) {
     const m = m0.copy({ cx: 0.0, cy: 0.0, f: f0 * fs, psi: 0.0, tauX: 0.0, tauY: 0.0 });
@@ -135,16 +136,18 @@ export function rasterPose(
         VY[p * N + n] = u * s[p] + v * c[p] + cy0;
       }
     }
-    // map column / row of each (shift, psi, star); -1 outside the map
+    // map column and row offset of each (shift, psi, star), a large negative value outside the map, so that a hit is
+    // hitMap[XI + YO] with a non-negative index (the same test as d <= tol on the nearest map pixel)
+    const OUT = -(1 << 30);
     const XI = new Int32Array(S * P * N);
-    const YI = new Int32Array(S * P * N);
+    const YO = new Int32Array(S * P * N);
     for (let a = 0; a < S; a++) {
       const sh = shifts[a];
       for (let k = 0; k < P * N; k++) {
         const xi = rint((UX[k] + sh) / q);
         const yi = rint((VY[k] + sh) / q);
-        XI[a * P * N + k] = xi >= 0 && xi < dm.W ? xi : -1;
-        YI[a * P * N + k] = yi >= 0 && yi < dm.H ? yi : -1;
+        XI[a * P * N + k] = xi >= 0 && xi < dm.W ? xi : OUT;
+        YO[a * P * N + k] = yi >= 0 && yi < dm.H ? yi * dm.W : OUT;
       }
     }
     const best = new Int16Array(P * S * S);
@@ -155,9 +158,8 @@ export function rasterPose(
           const ox = a * P * N + p * N;
           const oy = bb * P * N + p * N;
           for (let n = 0; n < N; n++) {
-            const xi = XI[ox + n];
-            const yi = YI[oy + n];
-            if (xi >= 0 && yi >= 0 && dm.d[yi * dm.W + xi] <= tolf) cnt++;
+            const idx = XI[ox + n] + YO[oy + n];
+            if (idx >= 0) cnt += hitMap[idx];
           }
           best[(p * S + a) * S + bb] = cnt;
         }
@@ -387,16 +389,20 @@ export function calibrateFast(frame: Frame, site: Site, opts: FastOptions = {}):
   let found: [CalibrationResult, string, CameraModel] | null = null;
   const fOrig = Number(frame.info.fwhm ?? 4.0);
   const fixedDisc = config.get("disc");
-  const hyps = (): [string, [number, number, number]][] =>
+  // the Hough candidates are computed only if the cascade reaches them (same list, PLAN §4.4: faster, same results);
+  // the image does not change between detection levels, so they are computed at most once
+  const lazy = fixedDisc ? null : discHypothesesLazy(frame.width, frame.height, frame.disc, frame.gray);
+  const hyp = (k: number): [string, [number, number, number]] | null =>
     fixedDisc
-      ? [["given", [Number(fixedDisc[0]), Number(fixedDisc[1]), Number(fixedDisc[2])]]]
-      : discHypotheses(frame.width, frame.height, frame.disc, frame.gray);
+      ? k === 0
+        ? ["given", [Number(fixedDisc[0]), Number(fixedDisc[1]), Number(fixedDisc[2])]]
+        : null
+      : lazy!.get(k);
   for (let kTry = 0; kTry < 3; kTry++) {
     state.level = kTry;
     state.margins = [];
-    const hs = hyps();
-    for (let kDisc = 0; kDisc < hs.length; kDisc++) {
-      const [name, disc] = hs[kDisc];
+    for (let kDisc = 0; hyp(kDisc); kDisc++) {
+      const [name, disc] = hyp(kDisc) as [string, [number, number, number]];
       checkTime(`disc hypothesis ${name}`);
       found = attempt(name, disc);
       if (found || state.few_pairs) break;

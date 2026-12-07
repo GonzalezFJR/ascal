@@ -4,14 +4,17 @@ Plan: [`PLAN.md`](PLAN.md). Update this file at the end of every work session.
 
 ## Current phase
 
-**Phase 8 — web app: done** (2026-12-07). `ts/web` is the static app (Vite, relative base): the
-UI of the Python service with the four server calls replaced, a calibration worker with **Cancel**, a memory guard,
-"no upload" notices and static examples precomputed in Node with the same job code. The browser smoke test
-(`bench/smoke.ts`, headless Chrome 158 and Playwright's Firefox) gives Python's outcome on all 32 frames in Chrome (same stars and
-median; the 5 error frames fail with Python's message) and on the 3 examples in Firefox. The build works from
-`python3 -m http.server` and under a sub-path (the smoke test serves it under `/ascal/`). Next: Phase 9 (performance
-and memory).
+**Phase 9 — performance and memory: targets met on this machine** (2026-12-07; i5-12400F, Chrome 158, the
+reference laptop of the PLAN, a Ryzen 5 5625U, is not available: Xuan should rerun `bench/smoke.ts` there).
 
+| Case (browser, click to result) | PLAN target | Before Phase 9 | Now |
+|---|---|---|---|
+| 12 Mpx JPEG (ZRO) | ≤ 10 s | 11.7 s | 7.3 s |
+| 77 Mpx FITS.gz (ALPACA) | ≤ 45 s, tab ≤ 2 GB | 47 s | 24 s, tab 1.47 GB (all Chrome processes 2.1 GB) |
+| Download without examples | ≤ 3 MB compressed | — | about 1 MB compressed |
+| FRIPON Cardiff (6 cascade steps) | ≤ 15 s | 8.7 s | 7.8 s |
+
+Phase 8 (web app) is done: all 32 frames give Python's outcome in Chrome and in Firefox.
 Phase 7 (results) is done: the TS result.json equals Python's and loads in the viewer.
 Phase 6 (the parity milestone) was reviewed and approved by Xuan on 2026-12-07, with the fit tolerance below.
 
@@ -277,6 +280,29 @@ gate decision or an outcome: `refine` (1e-4 px) and the end-to-end rows pass on 
 - The share link only exists for examples: a calibration made in the tab has no URL (nothing is stored anywhere).
 - The usage record of the Python service is not implemented (PLAN: Xuan decides).
 
+### Notes from Phase 9
+
+None of these changes alters a result (PLAN §4.4: faster, every stage still within tolerance; the parity run after
+them is bit-identical where it was before). Parity after the changes: stages background, daofind, fwhm, detections,
+hough, pose, quickpose, refine, cascade and result on all 32 frames, 1221 PASS / 0 FAIL; after the tile split,
+detections and cascade again on the seven largest frames, 77 PASS / 0 FAIL.
+
+- The Hough candidates of `disc_hypotheses` are computed only when the cascade reaches them (`discHypothesesLazy`):
+  the first three hypotheses never depend on them, and most frames are accepted on the first disc (about 1.2 s).
+- `ndimage.convolve` accumulates tap by tap over a whole row (each pixel still adds its taps in NI_Correlate's
+  order; with cval = 0 the taps outside the image add ±0 and are skipped).
+- `maximum_filter`: the column pass runs over vertical strips read row by row (van Herk/Gil-Werman), the strided
+  scan stays for data with NaN.
+- Large float32 medians (the MAD of the whole frame) use an exact radix selection on the float32 bits; the Wirth
+  selection stays where its reordering matters (astropy's sigma clip).
+- `raster_pose`: a hit map of the distance map and precomputed row offsets.
+- `detect_stars`: typed arrays instead of growing JS arrays; the display stretch uses a lookup table.
+- Tiled detection (frames above 16 Mpx) runs its tiles in up to 3 workers in the browser (`detectFrameAsync`,
+  `web/src/tile-worker.ts`), as Python's process pool does; `tileJobs`/`mergeTiles` are shared with the serial path,
+  so the result is the same (DFN 24 → 16 s, KLCAM 14 → 8 s, ALPACA 36 → 24 s).
+- Node (precompute, parity) keeps the serial path: 12 Mpx ZRO job 11.4 → 6.9 s, ALPACA 37.6 s with a peak RSS of
+  0.97 GB.
+
 ## Open questions for Xuan
 
 - `git push` from this machine returns 403: Xuan will provide a token later.
@@ -340,3 +366,5 @@ Both are harmless and were left as they are (PLAN §0 rule 1):
 - 2026-12-07 — Phase 8: `ts/web` (static app, worker, Cancel, memory guard, static examples from
   `web/scripts/precompute.ts`), JPEG encoder in the wasm build, `bench/smoke.ts`; all 32 frames calibrate in Chrome
   with Python's outcome, the examples also in Firefox.
+- 2026-12-07 — Phase 9: lazy Hough, row-wise convolution and max filter, radix medians, pose hit map, parallel tiles in
+  the browser; the PLAN targets are met on this machine (12 Mpx 7.3 s, ALPACA 24 s and 1.47 GB, Cardiff 7.8 s); parity 1221 / 0.

@@ -109,19 +109,39 @@ export function robustDiscCandidates(gray: Float32Array, w: number, h: number, n
  * candidates, without near-duplicates.
  */
 export function discHypotheses(w: number, h: number, disc: Disc, gray?: Float32Array | null): [string, Disc][] {
-  const hyps: [string, Disc][] = [
-    ["sky_disc", [disc[0], disc[1], disc[2]]],
-    ["circumscribed", [w / 2.0, h / 2.0, 0.45 * hypot(w, h)]],
-    ["inscribed", [w / 2.0, h / 2.0, 0.5 * Math.min(w, h)]],
-  ];
-  if (gray) {
-    const c = robustDiscCandidates(gray, w, h, 2);
-    for (let k = 0; k < c.length; k++) hyps.push([`hough${k + 1}`, c[k]]);
-  }
+  const lazy = discHypothesesLazy(w, h, disc, gray);
+  const out: [string, Disc][] = [];
+  for (let k = 0; lazy.get(k); k++) out.push(lazy.get(k) as [string, Disc]);
+  return out;
+}
+
+/**
+ * disc_hypotheses with the Hough candidates computed only when they are asked for (the cascade reaches them on few
+ * frames). The list is the same: the first three entries never depend on the Hough ones.
+ */
+export function discHypothesesLazy(
+  w: number,
+  h: number,
+  disc: Disc,
+  gray?: Float32Array | null,
+): { get(k: number): [string, Disc] | null } {
   const uniq: [string, Disc][] = [];
-  for (const [name, d] of hyps) {
+  const add = (name: string, d: Disc) => {
     if (uniq.every(([, u]) => hypot(d[0] - u[0], d[1] - u[1]) > 0.06 * u[2] || Math.abs(d[2] - u[2]) > 0.08 * u[2]))
       uniq.push([name, d]);
-  }
-  return uniq;
+  };
+  add("sky_disc", [disc[0], disc[1], disc[2]]);
+  add("circumscribed", [w / 2.0, h / 2.0, 0.45 * hypot(w, h)]);
+  add("inscribed", [w / 2.0, h / 2.0, 0.5 * Math.min(w, h)]);
+  let houghDone = !gray;
+  return {
+    get(k: number) {
+      if (k >= uniq.length && !houghDone) {
+        houghDone = true;
+        const c = robustDiscCandidates(gray as Float32Array, w, h, 2);
+        for (let i = 0; i < c.length; i++) add(`hough${i + 1}`, c[i]);
+      }
+      return k < uniq.length ? uniq[k] : null;
+    },
+  };
 }

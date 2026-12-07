@@ -45,25 +45,30 @@ export function convolve(
   const tw = Float64Array.from(taps, (t) => t.w);
   const [r0, r1] = rows;
   const out = new Float32Array((r1 - r0) * w);
-  const ry = kh >> 1;
-  const rx = kw >> 1;
+  // Each output row accumulates the taps one after another over the whole row: every pixel adds its taps in the
+  // same (C) order as NI_Correlate, so the float64 sums are the same. With cval = 0 the taps outside the image add
+  // +-0, which leaves the sum unchanged, so they are skipped; another cval is added explicitly.
+  const acc = new Float64Array(w);
   for (let y = r0; y < r1; y++) {
-    const inner = y - ry >= 0 && y + ry < h;
-    for (let x = 0; x < w; x++) {
-      let tmp = 0.0;
-      if (inner && x - rx >= 0 && x + rx < w) {
-        const base = y * w + x;
-        for (let t = 0; t < nt; t++) tmp += data[base + tdy[t] * w + tdx[t]] * tw[t];
-      } else {
-        for (let t = 0; t < nt; t++) {
-          const yy = y + tdy[t];
-          const xx = x + tdx[t];
-          if (yy < 0 || yy >= h || xx < 0 || xx >= w) tmp += cval * tw[t];
-          else tmp += data[yy * w + xx] * tw[t];
-        }
+    acc.fill(0);
+    for (let t = 0; t < nt; t++) {
+      const yy = y + tdy[t];
+      const dx = tdx[t];
+      const wt = tw[t];
+      const xa = Math.max(0, -dx);
+      const xb = Math.min(w, w - dx);
+      if (yy < 0 || yy >= h) {
+        if (cval !== 0) for (let x = 0; x < w; x++) acc[x] += cval * wt;
+        continue;
       }
-      out[(y - r0) * w + x] = tmp;
+      if (cval !== 0) {
+        for (let x = 0; x < xa; x++) acc[x] += cval * wt;
+        for (let x = xb; x < w; x++) acc[x] += cval * wt;
+      }
+      const o = yy * w + dx;
+      for (let x = xa; x < xb; x++) acc[x] += data[o + x] * wt;
     }
+    out.set(acc, (y - r0) * w);
   }
   return out;
 }
@@ -118,6 +123,58 @@ function maxLine(
   }
 }
 
+/**
+ * The column pass of maxLine for all columns at once, without NaN: van Herk / Gil-Werman along y, processed in
+ * vertical strips so that the rows are read contiguously (the strided column scan is cache-hostile on large frames).
+ */
+function maxColumns(
+  src: ArrayLike<number>,
+  dst: Float32Array | Float64Array,
+  w: number,
+  h: number,
+  before: number,
+  after: number,
+  cval: number,
+): void {
+  const k = before + after + 1;
+  const m = h + k - 1; // padded rows: j = y + before
+  const SW = Math.min(w, 256);
+  const g = new Float64Array(m * SW);
+  const hh = new Float64Array(m * SW);
+  for (let x0 = 0; x0 < w; x0 += SW) {
+    const sw = Math.min(SW, w - x0);
+    const row = (j: number, out: Float64Array, o: number) => {
+      const y = j - before;
+      if (y < 0 || y >= h) out.fill(cval, o, o + sw);
+      else for (let x = 0; x < sw; x++) out[o + x] = src[y * w + x0 + x];
+    };
+    for (let b0 = 0; b0 < m; b0 += k) {
+      const b1 = Math.min(b0 + k, m);
+      // prefix maxima downwards
+      row(b0, g, b0 * SW);
+      for (let j = b0 + 1; j < b1; j++) {
+        row(j, g, j * SW);
+        const o = j * SW;
+        const p = o - SW;
+        for (let x = 0; x < sw; x++) if (!(g[o + x] > g[p + x])) g[o + x] = g[p + x];
+      }
+      // suffix maxima upwards
+      row(b1 - 1, hh, (b1 - 1) * SW);
+      for (let j = b1 - 2; j >= b0; j--) {
+        row(j, hh, j * SW);
+        const o = j * SW;
+        const p = o + SW;
+        for (let x = 0; x < sw; x++) if (!(hh[o + x] > hh[p + x])) hh[o + x] = hh[p + x];
+      }
+    }
+    for (let y = 0; y < h; y++) {
+      const a = y * SW;
+      const b = (y + k - 1) * SW;
+      for (let x = 0; x < sw; x++) dst[y * w + x0 + x] = hh[a + x] > g[b + x] ? hh[a + x] : g[b + x];
+    }
+  }
+}
+
 class MaxScratch {
   p = new Float64Array(0);
   g = new Float64Array(0);
@@ -143,7 +200,10 @@ export function maximumFilter(img: Image, sy: number, sx: number, cval = 0.0): F
   const tmp = make(w * h);
   // scipy filters the axes in order: axis 0 (columns) first, then axis 1 (rows)
   const sc = new MaxScratch();
-  for (let x = 0; x < w; x++) maxLine(data, tmp, x, w, h, sy >> 1, sy - 1 - (sy >> 1), cval, sc);
+  let nan = Number.isNaN(cval);
+  for (let i = 0; !nan && i < data.length; i++) if (Number.isNaN(data[i])) nan = true;
+  if (nan) for (let x = 0; x < w; x++) maxLine(data, tmp, x, w, h, sy >> 1, sy - 1 - (sy >> 1), cval, sc);
+  else maxColumns(data, tmp, w, h, sy >> 1, sy - 1 - (sy >> 1), cval);
   const out = make(w * h);
   for (let y = 0; y < h; y++) maxLine(tmp, out, y * w, 1, w, sx >> 1, sx - 1 - (sx >> 1), cval, sc);
   return out;

@@ -7,7 +7,8 @@
 import { VERSION } from "@ascal/core";
 import { CalibrationError, calibrate } from "@ascal/core/calibrate";
 import * as config from "@ascal/core/config";
-import { detectFrame, type Frame } from "@ascal/core/detect/frame";
+import { detectFrame, detectFrameAsync, type Frame } from "@ascal/core/detect/frame";
+import type { Detections, DetectOptions, TileJob } from "@ascal/core/detect/stars";
 import { calibrationPanelSvg, displayImage } from "@ascal/core/panel";
 import { buildResult, calibrationJson, pairsCsv } from "@ascal/core/result";
 import { isoformat, parseIso } from "@ascal/core/time";
@@ -129,19 +130,21 @@ export async function displayJpeg(
             img[i * ch + k] = Math.trunc(Math.min(1, Math.max(0, (take(i, k) - lo) / den)) ** 0.7 * 255);
       }
       // gentle common stretch of dark 8-bit frames (most all-sky JPEGs are dark); colours are kept
-      const lum: number[] = [];
-      for (let y = 0; y < h; y += 4) {
+      const lum = new Float64Array(Math.ceil(h / 4) * Math.ceil(w / 4));
+      for (let y = 0, q = 0; y < h; y += 4) {
         for (let x = 0; x < w; x += 4) {
           const i = y * w + x;
           let s = 0;
           for (let k = 0; k < ch; k++) s += img[i * ch + k];
-          lum.push(s / ch);
+          lum[q++] = s / ch;
         }
       }
       const [lo, hi] = percentiles(lum, [0.5, 99.8]);
       if (hi < 235 && hi - lo > 5) {
-        for (let i = 0; i < img.length; i++)
-          img[i] = Math.trunc(Math.min(1, Math.max(0, (img[i] - lo) / (hi - lo))) ** 0.8 * 255);
+        // 8-bit input: a lookup table instead of a power per sample
+        const lut = new Uint8Array(256);
+        for (let v = 0; v < 256; v++) lut[v] = Math.trunc(Math.min(1, Math.max(0, (v - lo) / (hi - lo))) ** 0.8 * 255);
+        for (let i = 0; i < img.length; i++) img[i] = lut[img[i]];
       }
     }
   }
@@ -159,6 +162,58 @@ export async function displayJpeg(
   let out = { data: img, width: w, height: h };
   if (k < 1.0) out = shrink(img, w, h, ch, k);
   return { jpeg: await encodeJpeg(out.data, out.width, out.height, ch, 90), scale: k };
+}
+
+/** The part of a Web Worker used here (the type differs between the DOM and Node typings). */
+declare const Worker: new (url: URL, opts: { type: "module" }) => WorkerLike;
+interface WorkerLike {
+  onmessage: ((ev: { data: Detections & { error?: string } }) => void) | null;
+  onerror: ((ev: { message: string }) => void) | null;
+  postMessage(message: unknown, transfer?: ArrayBuffer[]): void;
+  terminate(): void;
+}
+
+/**
+ * Workers for the tiles of large frames (at most 3 at a time: each holds a tile and its detection planes, about
+ * 0.3 GB for the 77 Mpx frames), or null where workers are not available (Node, old browsers).
+ */
+function tilePool(): {
+  run: (job: TileJob, opts: DetectOptions) => Promise<Detections>;
+  size: number;
+  close(): void;
+} | null {
+  const nav = (globalThis as { navigator?: { hardwareConcurrency?: number } }).navigator;
+  if (typeof Worker === "undefined" || !nav) return null;
+  const size = Math.max(1, Math.min(3, (nav.hardwareConcurrency || 2) - 1));
+  const idle: WorkerLike[] = [];
+  const all: WorkerLike[] = [];
+  const get = () => {
+    const w = idle.pop();
+    if (w) return w;
+    // the literal `new Worker(new URL(...))` form is what Vite recognises and bundles as a worker
+    const n = new Worker(new URL("./tile-worker.ts", import.meta.url), { type: "module" });
+    all.push(n);
+    return n;
+  };
+  const run = (job: TileJob, opts: DetectOptions) =>
+    new Promise<Detections>((resolve, reject) => {
+      const w = get();
+      w.onmessage = (ev) => {
+        idle.push(w);
+        if (ev.data?.error) reject(new Error(ev.data.error));
+        else resolve(ev.data as Detections);
+      };
+      w.onerror = (ev) => reject(new Error(ev.message || "tile worker failed (out of memory?)"));
+      const transfer = [job.sub.buffer, ...(opts.mask ? [opts.mask.buffer] : [])] as ArrayBuffer[];
+      w.postMessage({ sub: job.sub, width: job.width, height: job.height, opts, cfg: { ...config.CFG } }, transfer);
+    });
+  return {
+    run,
+    size,
+    close: () => {
+      for (const w of all) w.terminate();
+    },
+  };
 }
 
 export interface JobOptions {
@@ -192,15 +247,22 @@ export async function runJob(
       throw new JobError("input", (e as Error).message);
     }
     const opt = { max_time: params.max_time || 40.0, parity: params.parity || "auto" } as const;
-    const [frame, result, tDet] = config.options(opt, () => {
-      const det = detectFrame(img.gray, img.width, img.height, { fwhm: params.fwhm });
-      const fr: Frame = { ...det, name, utc: ft.utc, exposure_s: ft.exposure_s };
-      const td = (performance.now() - t0) / 1000;
-      log(`searching the camera pose (${fr.detections.x.length} detections, ${td.toFixed(1)} s)`);
-      // budget for the search, detection excluded
-      const res = calibrate([fr], site, { log, maxTime: opt.max_time });
-      return [fr, res, td] as const;
-    });
+    // detection (max_time and parity do not affect it); the tiles of large frames go to parallel workers when the
+    // platform has them, as Python's process pool does
+    const pool = tilePool();
+    let det: Awaited<ReturnType<typeof detectFrameAsync>>;
+    try {
+      det = pool
+        ? await detectFrameAsync(img.gray, img.width, img.height, { fwhm: params.fwhm }, pool.run, pool.size)
+        : detectFrame(img.gray, img.width, img.height, { fwhm: params.fwhm });
+    } finally {
+      pool?.close();
+    }
+    const frame: Frame = { ...det, name, utc: ft.utc, exposure_s: ft.exposure_s };
+    const tDet = (performance.now() - t0) / 1000;
+    log(`searching the camera pose (${frame.detections.x.length} detections, ${tDet.toFixed(1)} s)`);
+    // budget for the search, detection excluded
+    const result = config.options(opt, () => calibrate([frame], site, { log, maxTime: opt.max_time }));
     const tCal = (performance.now() - t0) / 1000 - tDet;
     log("preparing the layers and figures");
     const disp = await displayJpeg(
