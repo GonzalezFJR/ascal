@@ -1,0 +1,12 @@
+# Reference environment of the TypeScript port (docs/port-ts/PLAN.md §3).
+# Every golden dump was produced with exactly these versions. Do not change them without a note in STATUS.md.
+numpy==2.5.1
+scipy==1.17.1
+astropy==8.0.1
+astropy-iers-data==0.2026.7.6.1.1.20
+pyerfa==2.0.1.5
+photutils==3.0.0
+opencv-python-headless==5.0.0.93
+pillow==12.2.0
+rawpy==0.27.1
+matplotlib==3.11.1

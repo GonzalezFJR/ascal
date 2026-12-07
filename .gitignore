@@ -6,3 +6,10 @@ dist/
 .ipynb_checkpoints/
 examples/output/
 .venv/
+# TypeScript port
+node_modules/
+ts/**/dist/
+ts/parity/cache/
+ts/parity/golden-local/
+ts/parity/cases/*.local.json
+ts/parity/report-local.md

@@ -1,0 +1,2 @@
+  [sky_disc] poses: direct n=197 f=1009 psi=161, mirror n=22 f=645 psi=20, direct n=20 f=668 psi=154, mirror n=15 f=649 psi=180
+    refine direct prior [-0.03, 0.0]: 512 pairs (need 138 of 921 expected to m<=5.3; pose margin x9.0), median 0.53 px -> ACCEPT
