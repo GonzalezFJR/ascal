@@ -190,3 +190,26 @@ export function argsortDesc(a: ArrayLike<number>): Int32Array {
   });
   return Int32Array.from(arr);
 }
+
+/**
+ * Python's format(x, f".{d}f"): correctly rounded with ties to even on the exact binary value (JS toFixed rounds
+ * exact ties up). nan/inf as Python prints them.
+ */
+export function pyFixed(x: number, d: number): string {
+  if (Number.isNaN(x)) return "nan";
+  if (!Number.isFinite(x)) return x > 0 ? "inf" : "-inf";
+  if (Object.is(x, -0)) return `-${(0).toFixed(d)}`;
+  const s = x.toFixed(d);
+  // exact decimal expansion (toFixed with 100 digits is exact for |x| >= 2^-47)
+  const ax = Math.abs(x);
+  if (ax < 2 ** -47 || ax >= 1e21) return s;
+  const full = ax.toFixed(100);
+  const dot = full.indexOf(".");
+  const rest = full.slice(dot + 1 + d);
+  if (rest[0] !== "5" || /[1-9]/.test(rest.slice(1))) return s;
+  // exact tie: round half to even
+  const trunc = full.slice(0, dot + 1 + d).replace(/\.$/, "");
+  const lastDigit = Number(trunc[trunc.length - 1] === "." ? trunc[trunc.length - 2] : trunc[trunc.length - 1]);
+  const down = (x < 0 ? "-" : "") + trunc;
+  return lastDigit % 2 === 0 ? down : s;
+}

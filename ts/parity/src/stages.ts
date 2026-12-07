@@ -24,7 +24,7 @@ import { type Row, row } from "./report.ts";
 import { fmt, maxAbsDiff, maxAngDiff, sameF32, sameInts } from "./util.ts";
 
 /** Largest change of the predicted positions of a fit when the detections move by one ulp (8 random patterns). */
-function fitNoise(
+export function fitNoise(
   m0: CameraModel,
   alt: Float64Array,
   az: Float64Array,
@@ -63,9 +63,12 @@ function nextafter(v: number, dir: 1 | -1): number {
 export type Stage = (frame: Frame) => Row[] | Promise<Row[]>;
 
 /** The input file of a frame (paths in the case files are relative to parity/cases/). */
-function inputFile(frame: Frame): { name: string; bytes: Uint8Array } {
+export function inputFile(frame: Frame): { name: string; bytes: Uint8Array } {
   const c = dump<any>(frame, "input").case;
-  const path = resolve(join(PARITY_DIR, "cases"), c.file);
+  // examples: relative to parity/cases/; test set: relative to $ASCAL_BENCH_DIR
+  const base = frame.local ? process.env.ASCAL_BENCH_DIR : join(PARITY_DIR, "cases");
+  if (!base) throw new Error("set ASCAL_BENCH_DIR to read the test-set frames");
+  const path = resolve(base, c.file);
   return { name: basename(path), bytes: new Uint8Array(readFileSync(path)) };
 }
 

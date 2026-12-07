@@ -156,3 +156,19 @@ export function svdTall(Ain: Float64Array, m: number, n: number, b: ArrayLike<nu
   });
   return { s, V: Vs, utb };
 }
+
+/**
+ * np.linalg.lstsq(A, b, rcond=None)[0] for A (m x n, row-major): minimum-norm least-squares solution by SVD,
+ * singular values below max(m, n) * eps * s_max treated as zero (numpy's default rcond).
+ */
+export function lstsq(A: Float64Array, m: number, n: number, b: ArrayLike<number>): Float64Array {
+  const { s, V, utb } = svdTall(A, m, n, b);
+  const tol = Math.max(m, n) * 2.220446049250313e-16 * (s[0] ?? 0);
+  const x = new Float64Array(n);
+  for (let j = 0; j < n; j++) {
+    if (!(s[j] > tol)) continue;
+    const c = utb[j] / s[j];
+    for (let i = 0; i < n; i++) x[i] += V[i * n + j] * c;
+  }
+  return x;
+}

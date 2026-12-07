@@ -5,7 +5,7 @@
 The manifest was not available when this script was written (it lives on Xuan's laptop), so the column names are
 matched loosely: id/name/system, file/path/image, lat/latitude, lon/longitude, elev/elevation/alt_m, utc/time_utc/
 datetime_utc (start of exposure, UTC), exposure/exposure_s/exptime, tz (optional). Files are looked up as given, then
-in calibrable/ and unsuitable/. Unknown layouts fail loudly: adapt ALIASES instead of guessing.
+in calibrable/ and unsuitable/ (also with ':' replaced by '_', as FAT copies write them). Unknown layouts fail loudly: adapt ALIASES instead of guessing.
 """
 import csv
 import json
@@ -36,7 +36,10 @@ def main(root: str) -> int:
     cases = []
     for r in rows:
         f = r[pick["file"]].strip()
-        p = next((q for q in (base / f, base / "calibrable" / f, base / "unsuitable" / f) if q.exists()), None)
+        # FAT/exFAT copies replace ':' (not allowed in file names) with '_'
+        names = (f, f.replace(":", "_"))
+        p = next((q for n in names for q in (base / n, base / "calibrable" / n, base / "unsuitable" / n) if q.exists()),
+                 None)
         if p is None:
             sys.exit(f"manifest.csv: file not found: {f}")
         c = {"id": r[pick["id"]].strip().replace(" ", "_"), "file": str(p.relative_to(base)),

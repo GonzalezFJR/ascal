@@ -5,6 +5,7 @@
 import * as config from "../config.ts";
 import { gaussianBlurF32 } from "../cv/gauss.ts";
 import { clip, pyRound, rint } from "../numeric/pymath.ts";
+import type { Instant } from "../time.ts";
 import { type Disc, discMask, skyDisc } from "./disc.ts";
 import { type Detections, type DetectOptions, detectionFwhm, detectStars, estimateFwhm } from "./stars.ts";
 
@@ -30,8 +31,8 @@ export interface DetectedFrame {
   height: number;
   disc: Disc;
   detections: Detections;
-  /** the plane the detection ran on (pre-smoothed when presmooth applied) */
-  gray: Float32Array;
+  /** the plane the detection ran on (pre-smoothed when presmooth applied); null without keep_image */
+  gray: Float32Array | null;
   info: FrameInfo;
   /** custom detection mask, when one was given */
   mask: Uint8Array | null;
@@ -88,11 +89,20 @@ export function detectFrame(gray0: Float32Array, w: number, h: number, opts: Fra
   return { width: w, height: h, disc, detections, gray, info: info as FrameInfo, mask: opts.mask ?? null };
 }
 
-/** Frame.redetect(fwhm): the detection again with another kernel FWHM, on the plane load_frame used. */
-export function redetect(f: DetectedFrame, fwhm: number): DetectedFrame {
+/** Frame.redetect(fwhm): the detection again with another kernel FWHM, in place, on the plane load_frame used. */
+export function redetect(f: DetectedFrame, fwhm: number): void {
+  if (!f.gray) throw new Error("redetect needs the image (load the frame with keep_image=True)");
   const kw: DetectKwargs = { ...f.info.detect_kwargs, fwhm };
   const [cx, cy, r] = f.disc;
   const mask = f.mask ?? discMask(f.width, f.height, cx, cy, r, 0.02 * r);
-  const detections = detectStars(f.gray, f.width, f.height, { ...kw, mask });
-  return { ...f, detections, info: { ...f.info, fwhm, n_detections: detections.x.length, detect_kwargs: kw } };
+  f.detections = detectStars(f.gray, f.width, f.height, { ...kw, mask });
+  Object.assign(f.info, { fwhm, n_detections: f.detections.x.length, detect_kwargs: kw });
+}
+
+/** A frame ready for calibration (detect.Frame): detections, sky disc and mid-exposure instant (UTC). */
+export interface Frame extends DetectedFrame {
+  /** file name (Frame.path.name) */
+  name: string;
+  utc: Instant;
+  exposure_s: number;
 }

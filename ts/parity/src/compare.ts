@@ -10,7 +10,10 @@ import { writeFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { frames } from "./golden.ts";
 import { markdown, type Row } from "./report.ts";
-import { STAGES } from "./stages.ts";
+import { STAGES as BASE } from "./stages.ts";
+import { STAGES_MATCH } from "./stages_match.ts";
+
+const STAGES = { ...BASE, ...STAGES_MATCH };
 
 const { values } = parseArgs({
   options: {

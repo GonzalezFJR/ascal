@@ -178,7 +178,14 @@ export function houghCircles(img: Uint8Array, w: number, h: number, p: HoughPara
   // points in row-major order (both of OpenCV's variants give the same distances)
   const px = new Int32Array(nzSz);
   const py = new Int32Array(nzSz);
-  for (let y = 0, k = 0; y < h; y++) for (let x = 0; x < w; x++) if (nz[y * w + x]) (px[k] = x), (py[k++] = y);
+  for (let y = 0, k = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      if (nz[y * w + x]) {
+        px[k] = x;
+        py[k++] = y;
+      }
+    }
+  }
   const minR2 = f32(minR * minR);
   const maxR2 = f32(maxR * maxR);
   const nBinsPerDr = 10;

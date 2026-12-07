@@ -36,25 +36,60 @@ pending: the test set is not on the machine used on 2026-12-07 (see below). The 
   dumps are also identical with single-threaded BLAS/OpenMP (what the script sets) and with the default thread
   counts.
 
-## Baseline (examples; `python ts/parity/baseline.py ts/parity/golden`)
+## Baseline (`python ts/parity/baseline.py ts/parity/golden ts/parity/golden-local`)
+
+The 3 examples and the 29 frames of the test set (`/media/xuan/C0D8-605D/dataset` on 2026-12-07; zro_0809 is in
+both and appears once). Dumps of the test set: `ts/parity/golden-local/` (never committed), made with
+`bench_cases.py` + `make_golden.py --images $ASCAL_BENCH_DIR`.
 
 | Frame | Mpx | Outcome | Accepted step (disc / detection level / parity / prior) | Pairs | Median px | f px/rad | ψ ° | Tilt ° | Python time s | FWHM measured → kernel | Depends on | Tie at the top-3 cut |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
 | zro_0708 | 12.3 | calibrated | sky_disc / 0 / direct / [-0.03, 0.0] | 512 | 0.535 | 1005.37 | 161.057 | 3.700 | 8.68 | 2.81 → 4.0 | hough: no; redetect: no; presmooth σ: 0.0 | 36/46 cubes |
 | zro_0728 | 12.3 | calibrated | sky_disc / 0 / direct / [-0.03, 0.0] | 252 | 0.454 | 1006.31 | 161.059 | 3.724 | 8.67 | 2.74 → 4.0 | hough: no; redetect: no; presmooth σ: 0.0 | 36/46 cubes |
 | zro_0809 | 12.3 | calibrated | sky_disc / 0 / direct / [-0.03, 0.0] | 528 | 0.530 | 1005.53 | 161.055 | 3.752 | 8.8 | 2.79 → 4.0 | hough: no; redetect: no; presmooth σ: 0.0 | 42/46 cubes |
+| dfn029_0619_1930 | 36.4 | calibrated | sky_disc / 0 / direct / [-0.03, 0.0] | 919 | 0.450 | 1735.88 | 184.866 | 2.178 | 28.21 | 5.24 → 6.82 | hough: no; redetect: no; presmooth σ: 0.0 | 33/46 cubes |
+| eso_alpaca_20260912T0402 | 76.6 | calibrated | sky_disc / 0 / mirror / [-0.03, 0.0] | 453 | 1.205 | 2930.49 | 180.671 | 1.774 | 54.21 | 2.81 → 4.0 | hough: no; redetect: no; presmooth σ: 0.0 | 43/46 cubes |
+| eso_mascot_20260912T0700 | 0.3 | calibrated | sky_disc / 0 / direct / [-0.03, 0.0] | 361 | 0.117 | 257.29 | 286.487 | 1.653 | 1.76 | 2.52 → 4.0 | hough: no; redetect: no; presmooth σ: 0.52 | 37/46 cubes |
+| fripon_cardiff_0228T193215 | 1.3 | calibrated | sky_disc / 2 / mirror / [0.0, 0.0] | 34 | 0.300 | 339.11 | 315.402 | 2.622 | 10.85 | 3.19 → 4.14 | hough: no; redetect: [6.21, 8.28]; presmooth σ: 0.0 | 247/276 cubes |
+| fripon_honiton_0228T193223 | 1.2 | calibrated | circumscribed / 0 / mirror / [-0.03, 0.0] | 84 | 0.421 | 339.02 | 339.574 | 6.391 | 4.91 | 2.26 → 4.0 | hough: no; redetect: no; presmooth σ: 0.58 | 79/92 cubes |
+| fripon_manchester_0228T192247 | 1.3 | calibrated | sky_disc / 1 / mirror / [-0.03, 0.0] | 38 | 0.564 | 346.05 | 8.457 | 1.036 | 4.75 | 2.54 → 4.0 | hough: no; redetect: [6.0]; presmooth σ: 0.85 | 83/92 cubes |
+| fripon_manchester_0301T044410 | 1.3 | error | calibration: no hypothesis passed the quality gate: too few stars (clouds | - | - | - | - | - | 22.75 | 2.56 → 4.0 | hough: no; redetect: [6.0, 8.0]; presmooth σ: 0.0 | 641/690 cubes |
+| jq1233_1002T2036 | 6.4 | calibrated | sky_disc / 0 / direct / [-0.03, 0.0] | 465 | 0.779 | 1064.71 | 353.706 | 4.893 | 6.34 | 5.12 → 6.65 | hough: no; redetect: no; presmooth σ: 0.0 | 37/46 cubes |
+| jq241_1004T0743 | 1.3 | calibrated | sky_disc / 0 / direct / [0.0, 0.0] | 504 | 0.391 | 586.64 | 179.765 | 0.689 | 2.93 | 3.49 → 4.54 | hough: no; redetect: no; presmooth σ: 0.0 | 34/46 cubes |
+| jq2592_1003T1916 | 3.1 | calibrated | sky_disc / 0 / direct / [0.0, 0.0] | 566 | 0.333 | 498.85 | 106.440 | 1.111 | 3.91 | 2.39 → 4.0 | hough: no; redetect: no; presmooth σ: 0.79 | 41/46 cubes |
+| jq2745_0921T0053 | 12.3 | calibrated | circumscribed / 1 / direct / [0.0, 0.0] | 317 | 0.451 | 1850.05 | 88.845 | 4.391 | 20.14 | 4.02 → 5.23 | hough: no; redetect: [7.85]; presmooth σ: 0.0 | 155/184 cubes |
+| jq2825_1003T1928 | 12.3 | error | calibration: no hypothesis passed the quality gate: too few stars (clouds | - | - | - | - | - | 42.93 | 3.27 → 4.25 | hough: no; redetect: [6.38, 8.5]; presmooth σ: 0.0 | 596/690 cubes |
+| jq2933_1003T2111 | 12.6 | calibrated | sky_disc / 0 / direct / [-0.03, 0.0] | 988 | 0.360 | 1282.41 | 1.956 | 0.575 | 9.46 | 3.45 → 4.48 | hough: no; redetect: no; presmooth σ: 0.0 | 37/46 cubes |
+| jq3315_1003T1901 | 1.3 | calibrated | circumscribed / 0 / direct / [-0.03, 0.0] | 387 | 0.371 | 408.17 | 286.849 | 3.587 | 4.35 | 2.52 → 4.0 | hough: no; redetect: no; presmooth σ: 0.66 | 75/92 cubes |
+| jq3561_1003T1902 | 3.1 | calibrated | sky_disc / 0 / direct / [-0.03, 0.0] | 269 | 0.425 | 574.15 | 2.217 | 2.819 | 3.85 | 3.69 → 4.79 | hough: no; redetect: no; presmooth σ: 0.0 | 37/46 cubes |
+| jq3689_0913T2302 | 12.3 | error | calibration: no hypothesis passed the quality gate: too few stars (clouds | - | - | - | - | - | 27.76 | 2.55 → 4.0 | hough: no; redetect: [6.0, 8.0]; presmooth σ: 0.0 | 364/414 cubes |
+| jq3768_1003T2126 | 12.3 | calibrated | sky_disc / 0 / direct / [0.0, 0.0] | 331 | 0.615 | 987.21 | 33.801 | 6.504 | 8.3 | 3.23 → 4.2 | hough: no; redetect: no; presmooth σ: 0.0 | 34/46 cubes |
+| jq3775_0910T2327 | 8.3 | calibrated | sky_disc / 0 / direct / [-0.03, 0.0] | 714 | 1.243 | 1277.57 | 174.299 | 1.396 | 8.98 | 3.48 → 4.52 | hough: no; redetect: no; presmooth σ: 0.0 | 38/46 cubes |
+| jq3787_1003T2002 | 11.9 | error | calibration: no hypothesis passed the quality gate: too few stars (clouds | - | - | - | - | - | 30.9 | 3.78 → 4.91 | hough: no; redetect: [7.37, 9.82]; presmooth σ: 0.0 | 335/414 cubes |
+| jq4171_1003T2130 | 3.2 | calibrated | sky_disc / 0 / direct / [-0.03, 0.0] | 699 | 0.483 | 637.43 | 71.558 | 6.233 | 3.81 | 2.61 → 4.0 | hough: no; redetect: no; presmooth σ: 0.0 | 37/46 cubes |
+| jq4191_1002T1923 | 12.3 | calibrated | circumscribed / 0 / direct / [-0.03, 0.0] | 353 | 0.706 | 1192.53 | 337.888 | 3.343 | 10.19 | 2.97 → 4.0 | hough: no; redetect: no; presmooth σ: 0.0 | 84/92 cubes |
+| jq4627_1002T1842 | 12.3 | calibrated | sky_disc / 0 / direct / [-0.03, 0.0] | 398 | 0.391 | 1007.96 | 4.555 | 2.239 | 8.55 | 2.68 → 4.0 | hough: no; redetect: no; presmooth σ: 0.0 | 41/46 cubes |
+| jq4685_1004T0145 | 12.3 | error | calibration: no hypothesis passed the quality gate: too few stars (clouds | - | - | - | - | - | 28.22 | 2.65 → 4.0 | hough: no; redetect: [6.0, 8.0]; presmooth σ: 0.0 | 516/552 cubes |
+| jq4825_1004T0107 | 9.8 | calibrated | circumscribed / 1 / direct / [-0.03, 0.0] | 275 | 0.424 | 1006.25 | 87.638 | 13.441 | 16.3 | 3.64 → 4.73 | hough: no; redetect: [7.1]; presmooth σ: 0.0 | 167/184 cubes |
+| jq4856_1003T2029 | 12.3 | calibrated | sky_disc / 0 / direct / [-0.03, 0.0] | 458 | 0.850 | 1189.86 | 101.208 | 0.729 | 10.56 | 4.87 → 6.34 | hough: no; redetect: no; presmooth σ: 0.0 | 33/46 cubes |
+| klcam_domea | 18.1 | calibrated | sky_disc / 0 / direct / [-0.03, 0.0] | 828 | 0.391 | 1019.22 | 83.722 | 1.782 | 12.46 | 4.72 → 6.13 | hough: no; redetect: no; presmooth σ: 0.0 | 38/46 cubes |
+| lt_skycama_20260115T2311 | 1.4 | calibrated | sky_disc / 0 / direct / [-0.03, 0.0] | 652 | 0.261 | 336.28 | 58.302 | 1.429 | 3.33 | 2.58 → 4.0 | hough: no; redetect: no; presmooth σ: 0.89 | 38/46 cubes |
+| mmto_20260913T0829_fits | 2.0 | calibrated | sky_disc / 0 / mirror / [-0.03, 0.0] | 745 | 0.215 | 478.69 | 178.966 | 1.120 | 3.46 | 2.59 → 4.0 | hough: no; redetect: no; presmooth σ: 0.83 | 32/46 cubes |
 
-Test set (23 calibrable + 6 unsuitable): **pending**. On 2026-12-07 the work was done on a machine without
-`~/xuan/AS/lumaria/paper/oja/referees/v1/dataset/`. Run `ASCAL_BENCH_DIR=... ts/parity/make_golden_all.sh` on
-the laptop, then append the rows with `baseline.py ts/parity/golden ts/parity/golden-local`.
+Notes on the test set: the 5 errors are 5 of the 6 frames the manifest marks unsuitable; the sixth (jq4825) calibrates
+with ascal 1.0 (275 pairs, 0.42 px, circumscribed disc after one redetection). No frame accepts a Hough disc. Frames
+that depend on the later cascade steps: mirrored parity (ALPACA, MMTO, the three FRIPON), the circumscribed disc
+(Honiton, jq2745, jq3315, jq4191, jq4825), redetection (Cardiff twice, Manchester, jq2745, jq4825), presmoothing
+(MASCOT, Honiton, Manchester, jq2592, jq3315, LT, MMTO). Tiled detection: DFN (36 Mpx), KLCAM (18 Mpx), ALPACA (77 Mpx).
 
 Findings:
 
-- **Ties in the pose count cube are the rule, not the exception.** In 36–42 of the 46 cubes per frame, the 3rd and
-  4th cells of `np.argsort(best, axis=None)[::-1]` have the same count. So *which* `raster_pose` candidates
-  appear depends on numpy's tie order. On these frames the winning pose is far ahead (n = 190 vs 31 after
-  `quick_pose_fit`), so the accepted step should not depend on it. Phase 6 compares from the `raster_pose`
-  candidates onward with the Python candidates injected (PLAN §8).
+- **Ties in the pose count cube are the rule, not the exception.** In most of the 46 cubes per frame (up to 641 of
+  690 on a frame that goes through every step), the 3rd and 4th cells of `np.argsort(best, axis=None)[::-1]` have
+  the same count, so *which* `raster_pose` candidates appear depends on numpy's tie order. Phase 6 solved this
+  without injecting the Python candidates (PLAN §8): `best` is int16, which numpy sorts with its generic introsort
+  (no SIMD argsort for 16-bit types), and `numeric/npsort.ts` ports it, so the TS candidates come out in numpy's
+  order, ties included.
 - `disc_hypotheses` always runs the Hough candidates (when the image is kept), even when the first disc is
   accepted. Their result only matters when the cascade reaches them.
 
