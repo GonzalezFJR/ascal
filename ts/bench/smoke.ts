@@ -108,13 +108,19 @@ for (const c of cases) {
   const t0 = performance.now();
   await page.click("#submit");
   await page.waitForFunction(
-    () => !document.getElementById("results")?.hidden || !!document.querySelector(".error-box"),
+    () =>
+      !document.getElementById("results")?.hidden ||
+      !!document.querySelector(".error-box") ||
+      !!document.querySelector(".status.error"),
     undefined,
     { timeout: 600_000 },
   );
   const s = (performance.now() - t0) / 1000;
   const sub = (await page.textContent("#result-sub")) ?? "";
-  const err = await page.textContent(".error-box").catch(() => null);
+  const err =
+    (await page.$(".error-box")) || (await page.$(".status.error"))
+      ? ((await page.textContent(".error-box").catch(() => null)) ?? (await page.textContent(".status.error")))
+      : null;
   let ok: boolean;
   let msg: string;
   if (py.outcome === "calibrated") {

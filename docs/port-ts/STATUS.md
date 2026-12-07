@@ -4,12 +4,15 @@ Plan: [`PLAN.md`](PLAN.md). Update this file at the end of every work session.
 
 ## Current phase
 
-**Phase 7 — results: done** (2026-12-07). `result.ts` (build_result, pairs.csv, calibration.json) and `panel.ts`
-(the 2×2 summary as SVG) are written. Fed with Python's calibration, the TS result.json equals Python's on all 27
-calibrated frames (same structure and entries, numbers within one unit of their rounding); end to end from the file
-it matches within the §4.3 tolerance; and it loads unchanged in the current viewer (`ascal/web/static/app.js`). Next:
-Phase 8 (web app).
+**Phase 8 — web app: done** (2026-12-07). `ts/web` is the static app (Vite, relative base): the
+UI of the Python service with the four server calls replaced, a calibration worker with **Cancel**, a memory guard,
+"no upload" notices and static examples precomputed in Node with the same job code. The browser smoke test
+(`bench/smoke.ts`, headless Chrome 158 and Playwright's Firefox) gives Python's outcome on all 32 frames in Chrome (same stars and
+median; the 5 error frames fail with Python's message) and on the 3 examples in Firefox. The build works from
+`python3 -m http.server` and under a sub-path (the smoke test serves it under `/ascal/`). Next: Phase 9 (performance
+and memory).
 
+Phase 7 (results) is done: the TS result.json equals Python's and loads in the viewer.
 Phase 6 (the parity milestone) was reviewed and approved by Xuan on 2026-12-07, with the fit tolerance below.
 
 ## Environment
@@ -258,6 +261,22 @@ gate decision or an outcome: `refine` (1e-4 px) and the end-to-end rows pass on 
 - `display.jpg` (the colour frame for the viewer) is not ported: in the browser the original image (or a stretched
   plane for FITS and raw) is drawn directly. That is a Phase 8 task.
 
+### Notes from Phase 8
+
+- Browser timings from the click to the result, this machine (i5-12400F, single worker): 12 Mpx JPEGs 9–12 s in
+  Chrome and Firefox; small FITS 2–7 s; DFN NEF (36 Mpx) 29 s; KLCAM (18 Mpx) 14 s;
+  ALPACA (77 Mpx FITS.gz) 47 s; the slowest cascades (jq2745, jq4825) 21–24 s; the error frames 16–48 s.
+- The display image keeps Python's stretch (`_display_image`), red sky background included on the ZRO frames.
+  It is encoded with the libjpeg-turbo wasm module, which now also exports an encoder (507 KB instead of 275 KB;
+  decoding unchanged, the decode stage is still bit-identical on the 32 frames).
+- Download of the app without examples: about 1.9 MB, 0.9 MB compressed (worker 487 KB, raw.wasm 789 KB,
+  jpeg.wasm 507 KB, page 52 KB); ECharts comes from the CDN as before.
+- Memory guard: the pixel count is read from the header (JPEG SOF, PNG IHDR, TIFF IFD0, FITS NAXIS, decompressing the
+  start of .gz files); raw files use the file size (their first IFD is a thumbnail). About 28 bytes per pixel; above
+  3.5 GB the page refuses, above half of `navigator.deviceMemory` it asks.
+- The share link only exists for examples: a calibration made in the tab has no URL (nothing is stored anywhere).
+- The usage record of the Python service is not implemented (PLAN: Xuan decides).
+
 ## Open questions for Xuan
 
 - `git push` from this machine returns 403: Xuan will provide a token later.
@@ -318,3 +337,6 @@ Both are harmless and were left as they are (PLAN §0 rule 1):
   the Phase 4 raw row). Parity milestone.
 - 2026-12-07 — Phase 6 approved by Xuan (fit tolerance included). Phase 7: `result.ts`, `panel.ts`, `io/pngenc.ts`,
   public API in `core/src/index.ts`; parity stage result; the TS result.json loads in the current viewer.
+- 2026-12-07 — Phase 8: `ts/web` (static app, worker, Cancel, memory guard, static examples from
+  `web/scripts/precompute.ts`), JPEG encoder in the wasm build, `bench/smoke.ts`; all 32 frames calibrate in Chrome
+  with Python's outcome, the examples also in Firefox.

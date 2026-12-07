@@ -183,7 +183,7 @@ const CONFIG = { version: VERSION, max_mb: 2000, max_time: 180, default_time: 40
     const bytes = new Uint8Array(await S.file.arrayBuffer());
     if (bytes.length > S.cfg.max_mb * 1e6) return status(`The file is larger than ${S.cfg.max_mb} MB.`, true);
     // memory guard: refuse what cannot fit in a tab, warn when the device reports little memory
-    const need = estimateBytes(bytes, S.file.name), dev = navigator.deviceMemory;
+    const need = await estimateBytes(bytes, S.file.name), dev = navigator.deviceMemory;
     if (need > 3.5e9) return status(`This image needs about ${(need / 1e9).toFixed(1)} GB of memory, more than a browser tab can use.`, true);
     if (dev && need > dev * 1e9 * 0.5 && !confirm(`This image needs about ${(need / 1e9).toFixed(1)} GB of memory and this device reports ${dev} GB. The tab may run out of memory. Continue?`)) return;
     const params = { utc: `${tm[1]}T${tm[2]}${tm[3] || ":00"}`, lat, lon, elev: el, exposure: $("exposure").value ? +$("exposure").value : null,

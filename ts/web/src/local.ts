@@ -84,16 +84,37 @@ export function headerPixels(bytes: Uint8Array): number | null {
   return null;
 }
 
+/** The first `n` bytes of a gzipped file (enough for a FITS header). */
+async function gunzipHead(bytes: Uint8Array, n: number): Promise<Uint8Array> {
+  const stream = new Blob([bytes as Uint8Array<ArrayBuffer>]).stream().pipeThrough(new DecompressionStream("gzip"));
+  const reader = stream.getReader();
+  const out = new Uint8Array(n);
+  let got = 0;
+  while (got < n) {
+    const { value, done } = await reader.read();
+    if (done || !value) break;
+    out.set(value.subarray(0, n - got), got);
+    got += Math.min(value.length, n - got);
+  }
+  await reader.cancel().catch(() => undefined);
+  return out.subarray(0, got);
+}
+
 /**
- * Peak memory of a calibration, estimated from the pixel count (or the file size for raw and compressed files):
- * the float32 plane, the detection copies and the background maps take about 28 bytes per pixel.
+ * Peak memory of a calibration, estimated from the pixel count (header of the file, decompressed for .gz) or, for
+ * raw files, from the file size: the float32 plane, the detection copies and the background maps take about 28 bytes
+ * per pixel.
  */
-export function estimateBytes(bytes: Uint8Array, name: string): number {
-  const px = headerPixels(bytes);
+export async function estimateBytes(bytes: Uint8Array, name: string): Promise<number> {
+  let px: number | null = null;
+  // raw files are TIFF-like, but their first IFD describes a thumbnail: use the file size
+  if (kindOf(name) === "raw") px = null;
+  else if (name.toLowerCase().endsWith(".gz"))
+    px = headerPixels(await gunzipHead(bytes, 2880 * 4).catch(() => new Uint8Array(0)));
+  else px = headerPixels(bytes);
   if (px) return px * 28;
-  // raw files are about 1-2 bytes per pixel; gzipped FITS compress about 2x
-  const perByte = kindOf(name) === "raw" ? 1 : 0.5;
-  return (bytes.length / perByte) * 28;
+  // raw files: about 1.5 bytes per pixel
+  return (bytes.length / 1.5) * 28;
 }
 
 export interface JobHandlers {
