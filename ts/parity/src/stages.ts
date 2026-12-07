@@ -4,11 +4,42 @@
  */
 import { skyStars } from "@ascal/core/catalog";
 import * as config from "@ascal/core/config";
+import { fit } from "@ascal/core/fit";
 import { CameraModel } from "@ascal/core/model";
 import { parseIso } from "@ascal/core/time";
 import { dump, events, type Frame, f64 } from "./golden.ts";
 import { type Row, row } from "./report.ts";
 import { fmt, maxAbsDiff, maxAngDiff, sameInts } from "./util.ts";
+
+/** Largest change of the predicted positions of a fit when the detections move by one ulp (8 random patterns). */
+function fitNoise(
+  m0: CameraModel,
+  alt: Float64Array,
+  az: Float64Array,
+  x: Float64Array,
+  y: Float64Array,
+  opts: any,
+  x1: Float64Array,
+  y1: Float64Array,
+): number {
+  let noise = 0;
+  let seed = 12345;
+  const rnd = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648;
+  for (let k = 0; k < 8; k++) {
+    const xp = Float64Array.from(x, (v) => nextafter(v, rnd() < 0.5 ? 1 : -1));
+    const [qx, qy] = fit(m0, alt, az, xp, y, opts).project(alt, az);
+    noise = Math.max(noise, maxAbsDiff(qx, x1), maxAbsDiff(qy, y1));
+  }
+  return noise;
+}
+
+function nextafter(v: number, dir: 1 | -1): number {
+  const b = new Float64Array([v]);
+  const i = new BigInt64Array(b.buffer);
+  if (v === 0) return dir * Number.MIN_VALUE;
+  i[0] += v > 0 === dir > 0 ? 1n : -1n;
+  return b[0];
+}
 
 export type Stage = (frame: Frame) => Row[] | Promise<Row[]>;
 
@@ -47,6 +78,57 @@ export const STAGES: Record<string, Stage> = {
         frame.id,
         bad === 0 && worst <= 1e-8,
         `${entries.length} star lists, ${bad} with other stars; max |d| ${fmt(worst)} deg`,
+      ),
+    ];
+  },
+
+  /**
+   * Every model.fit call (PLAN §4.2 row fit; Phase 3 exit). Same inputs -> nfev +-1 and predicted positions within
+   * max(1e-5 px, 4 x noise), where noise is how much the same fit moves when its input positions change by one ulp
+   * (measured in TS; Python moves by the same amount, see STATUS.md "fit tolerance").
+   */
+  fit(frame) {
+    const calls = events(frame, "refine", "fit");
+    let worst = 0;
+    let worstRatio = 0;
+    let nfevBad = 0;
+    let nfevDiff = 0;
+    let statusDiff = 0;
+    let beyond = 0;
+    for (const e of calls) {
+      const a = e.args;
+      const m0 = CameraModel.fromDict(a.model);
+      const alt = f64(a.alt);
+      const az = f64(a.az);
+      const x = f64(a.x);
+      const y = f64(a.y);
+      const opts = {
+        loss: a.loss ?? "soft_l1",
+        fScale: a.f_scale ?? 2.0,
+        fixed: a.fixed ?? [],
+        maxNfev: a.max_nfev ?? 400,
+      };
+      const m = fit(m0, alt, az, x, y, opts);
+      const ref = CameraModel.fromDict(e.out);
+      const [x1, y1] = m.project(alt, az);
+      const [x2, y2] = ref.project(alt, az);
+      const d = Math.max(maxAbsDiff(x1, x2), maxAbsDiff(y1, y2));
+      const noise = fitNoise(m0, alt, az, x, y, opts, x1, y1);
+      const tol = Math.max(1e-5, 4 * noise);
+      if (d > tol) beyond++;
+      worst = Math.max(worst, d);
+      if (d > 1e-5) worstRatio = Math.max(worstRatio, d / noise);
+      const dn = Math.abs((m.meta.fit_nfev as number) - e.out.meta.fit_nfev);
+      nfevDiff = Math.max(nfevDiff, dn);
+      if (dn > 1) nfevBad++;
+      if (m.meta.fit_status !== e.out.meta.fit_status) statusDiff++;
+    }
+    return [
+      row(
+        "fit",
+        frame.id,
+        beyond === 0 && nfevBad === 0,
+        `${calls.length} fits; positions max |d| ${fmt(worst)} px, ${beyond} beyond max(1e-5, 4 x noise) (max d/noise where d > 1e-5: ${worstRatio.toFixed(2)}); nfev max |d| ${nfevDiff}; status differs in ${statusDiff}`,
       ),
     ];
   },
