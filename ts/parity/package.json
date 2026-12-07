@@ -1,0 +1,11 @@
+{
+  "name": "@ascal/parity",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Comparison of the TS pipeline with the Python reference dumps (PLAN.md §4)",
+  "dependencies": {
+    "@ascal/core": "0.0.0",
+    "@ascal/io": "0.0.0"
+  }
+}

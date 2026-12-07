@@ -1,0 +1,14 @@
+{
+  "name": "@ascal/io",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Image decoding for ascal: FITS, PNG, TIFF, JPEG and camera raw to a float32 luminance plane",
+  "exports": {
+    ".": "./src/index.ts",
+    "./*": "./src/*"
+  },
+  "dependencies": {
+    "@ascal/core": "0.0.0"
+  }
+}

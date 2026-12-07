@@ -1,0 +1,12 @@
+{
+  "name": "@ascal/core",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "ascal calibration pipeline in pure TypeScript (no DOM, no Node APIs)",
+  "exports": {
+    ".": "./src/index.ts",
+    "./*": "./src/*"
+  },
+  "sideEffects": false
+}
