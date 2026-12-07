@@ -4,7 +4,7 @@
  * sha256 of their x column among the detect_stars outputs (direct or mirrored).
  */
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { gunzipSync } from "node:zlib";
 import { CalibrationError, CalibrationResult, calibrate, evaluate, refine, type Site } from "@ascal/core/calibrate";
@@ -16,6 +16,7 @@ import type { Detections } from "@ascal/core/detect/stars";
 import { associate, Pairs } from "@ascal/core/match";
 import { CameraModel } from "@ascal/core/model";
 import { median } from "@ascal/core/numeric/pymath";
+import { buildResult } from "@ascal/core/result";
 import { parseIso } from "@ascal/core/time";
 import { decodeImage, frameTime } from "@ascal/io";
 import { bools, cached, dump, type Event, events, type Frame, f64, PARITY_DIR } from "./golden.ts";
@@ -148,6 +149,69 @@ function parentOf(frame: Frame, ev: Event): Event | undefined {
     if (e) return e;
   }
   return undefined;
+}
+
+/**
+ * A result with its detections layer ordered by (-flux, x, y): the layer is in np.argsort(-flux) order, whose order
+ * of equal fluxes (x86-simd-sort) is not reproduced, so it is compared as a set.
+ */
+function canonResult(r: any): any {
+  const L = r.layers.detections;
+  const idx = L.x.map((_: number, i: number) => i);
+  idx.sort((i: number, j: number) => L.flux[j] - L.flux[i] || L.x[i] - L.x[j] || L.y[i] - L.y[j]);
+  const pick = (a: number[]) => idx.map((i: number) => a[i]);
+  return { ...r, layers: { ...r.layers, detections: { x: pick(L.x), y: pick(L.y), flux: pick(L.flux) } } };
+}
+
+/**
+ * Deep comparison of two JSON values. Numbers may differ by one unit of the rounding of the reference (its decimals);
+ * timing fields (*_s) are skipped. Returns structural differences, the count of numbers beyond one unit and the
+ * largest difference among pixel coordinates (x, y, xp, yp, line points, labels, markers).
+ */
+function compareJson(a: any, b: any, path: string) {
+  const out = { structure: [] as string[], numbers: 0, beyondUnit: 0, coordMax: 0, worst: "" };
+  const coordKey = /(^|\.)(x|y|xp|yp|label|line|lines|zenith|centre|\d+)$/;
+  const walk = (u: any, v: any, p: string) => {
+    if (/_s$/.test(p) || /\.(elapsed_s|refine_s|pose_s|priors_s|detect_s)$/.test(p)) return;
+    if (typeof v === "number" && typeof u === "number") {
+      out.numbers++;
+      const dec = (String(v).split(".")[1] ?? "").length;
+      const unit = 10 ** -Math.min(Math.max(dec, 0), 15);
+      const diff = Math.abs(u - v);
+      // unrounded values (summary statistics) differ in the last bits through the residuals (model tolerance 1e-8 px)
+      if (diff > 1.01 * unit && diff > 1e-9 * Math.max(1, Math.abs(v))) {
+        out.beyondUnit++;
+        if (!out.worst) out.worst = `${p}: ${u} vs ${v}`;
+      }
+      if (coordKey.test(p) || /layers\.(detections|grid|cardinal|constellations)/.test(p))
+        out.coordMax = Math.max(out.coordMax, diff);
+      return;
+    }
+    if (v === null || u === null || typeof v !== "object" || typeof u !== "object") {
+      if (u !== v && !(u === null && v === null))
+        out.structure.push(`${p}: ${JSON.stringify(u)?.slice(0, 40)} vs ${JSON.stringify(v)?.slice(0, 40)}`);
+      return;
+    }
+    if (Array.isArray(v)) {
+      if (!Array.isArray(u) || u.length !== v.length) {
+        out.structure.push(`${p}: length ${Array.isArray(u) ? u.length : typeof u} vs ${v.length}`);
+        return;
+      }
+      for (let i = 0; i < v.length; i++) walk(u[i], v[i], `${p}.${i}`);
+      return;
+    }
+    const keys = new Set([...Object.keys(u), ...Object.keys(v)]);
+    for (const k of keys) {
+      if (!(k in u) || !(k in v)) {
+        out.structure.push(`${p}.${k}: missing in ${k in u ? "Python" : "TS"}`);
+        continue;
+      }
+      walk(u[k], v[k], `${p}.${k}`);
+    }
+  };
+  walk(a, b, path);
+  if (out.worst) out.structure.length === 0 && out.structure.push(`first number beyond one unit: ${out.worst}`);
+  return out;
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -383,6 +447,7 @@ export const STAGES_MATCH: Record<string, (frame: Frame) => Row[] | Promise<Row[
       ];
     }
     if (!res) return [row("cascade", frame.id, false, `error "${err}" vs calibrated; ${(ms / 1000).toFixed(1)} s`)];
+    const rows: Row[] = [];
     const cal = events(frame, "cascade", "calibrate")[0];
     const pm = model(cal.out.model);
     const g = gridDiff(res.model, pm);
@@ -426,7 +491,25 @@ export const STAGES_MATCH: Record<string, (frame: Frame) => Row[] | Promise<Row[
       rms: Math.abs(s.rms_px - ps.rms_px) <= 0.03,
     };
     const ok = Object.values(checks).every(Boolean);
+    // result.json of the TS calibration against Python's (§4.3: same entries, coordinates within 0.15 px)
+    const tsRes = buildResult(
+      fr,
+      res,
+      site,
+      py.summary ? dump<any>(frame, "result").timings : { detection_s: 0, calibration_s: 0, total_s: 0 },
+    );
+    const rd = compareJson(canonResult(tsRes), canonResult(dump<any>(frame, "result")), "");
+    const resultOk = rd.structure.filter((x) => !x.startsWith("first number")).length === 0 && rd.coordMax <= 0.15;
+    rows.push(
+      row(
+        "cascade",
+        frame.id,
+        resultOk,
+        `result.json: ${rd.numbers} numbers, ${rd.beyondUnit} beyond one rounding unit, max coordinate |d| ${fmt(rd.coordMax)} px${rd.structure.length ? `; ${rd.structure.slice(0, 2).join("; ")}` : ""}`,
+      ),
+    );
     return [
+      ...rows,
       row(
         "cascade",
         frame.id,
@@ -513,5 +596,79 @@ export const STAGES_MATCH: Record<string, (frame: Frame) => Row[] | Promise<Row[
       }
     });
     return rows;
+  },
+
+  /**
+   * build_result from Python's calibration (model, pairs, inliers, info) and frame: the same structure and entries
+   * as result.json, numbers within one unit of their rounding (coordinates within the §4.3 tolerance, 0.15 px).
+   */
+  result(frame) {
+    if (!existsSync(join(frame.dir, "result.json.gz"))) return [];
+    const py = dump<any>(frame, "result");
+    const cal = events(frame, "cascade", "calibrate")[0];
+    const lf = events(frame, "detections", "load_frame")[0];
+    const site = siteOf(frame);
+    // the detections of the frame build_result received: the last redetection, or load_frame's
+    const red = events(frame, "detections", "redetect");
+    const lastDet = red.length
+      ? events(frame, "detections", "detect_stars").filter((e) => e.parent === red[red.length - 1].seq)[0]
+      : events(frame, "detections", "detect_stars")
+          .filter((e) => e.parent === lf.seq)
+          .pop();
+    const det: Detections = {
+      x: f64(lastDet?.out.x),
+      y: f64(lastDet?.out.y),
+      flux: f64(lastDet?.out.flux),
+      peak: f64(lastDet?.out.peak),
+      background: 0,
+      noise: 0,
+    };
+    const info = { ...lf.out.info };
+    if (red.length) info.fwhm = red[red.length - 1].args.fwhm;
+    const [h, w] = lf.out.frame.shape;
+    const fr: CalFrame = {
+      name: py.frame.name,
+      utc: parseIso(lf.out.frame.utc),
+      exposure_s: py.frame.exposure_s,
+      width: w,
+      height: h,
+      disc: lf.out.frame.disc,
+      detections: det,
+      gray: null,
+      info,
+      mask: null,
+    };
+    const res = new CalibrationResult(
+      model(cal.out.model),
+      pairsFrom(cal.out.pairs),
+      boolMask(cal.out.inliers),
+      cal.out.info,
+    );
+    const t0 = performance.now();
+    const ts = buildResult(fr, res, site, py.timings);
+    const ms = performance.now() - t0;
+    // the detections layer is in np.argsort(-flux) order, whose order of equal fluxes (x86-simd-sort) is not
+    // reproduced: compare it as a set, ordered by (-flux, x, y) on both sides
+    const canon = (L: any) => {
+      const idx = L.x.map((_: number, i: number) => i);
+      idx.sort((i: number, j: number) => L.flux[j] - L.flux[i] || L.x[i] - L.x[j] || L.y[i] - L.y[j]);
+      return {
+        x: idx.map((i: number) => L.x[i]),
+        y: idx.map((i: number) => L.y[i]),
+        flux: idx.map((i: number) => L.flux[i]),
+      };
+    };
+    const tsc = { ...ts, layers: { ...ts.layers, detections: canon(ts.layers.detections) } };
+    const pyc = { ...py, layers: { ...py.layers, detections: canon(py.layers.detections) } };
+    const d = compareJson(tsc, pyc, "");
+    const ok = d.structure.length === 0 && d.coordMax <= 0.15 && d.beyondUnit === 0;
+    return [
+      row(
+        "result",
+        frame.id,
+        ok,
+        `${d.numbers} numbers: ${d.beyondUnit} beyond one rounding unit, max coordinate |d| ${fmt(d.coordMax)} px${d.structure.length ? `; structure: ${d.structure.slice(0, 3).join("; ")}` : ""}; ${ms.toFixed(0)} ms`,
+      ),
+    ];
   },
 };

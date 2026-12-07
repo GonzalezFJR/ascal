@@ -4,12 +4,13 @@ Plan: [`PLAN.md`](PLAN.md). Update this file at the end of every work session.
 
 ## Current phase
 
-**Phase 6 — matching, fitting and the cascade: parity milestone reached** on the 3 examples and the 29 frames of
-the test set (2026-12-07). TS alone, from the file, gives the same outcome on every frame, the same accepted cascade
-step (disc, detection level, parity, radial prior, with one documented tie), the same pairs and median residual, and
-models within 6e-6 px of Python's (the §4.3 tolerance is 0.15 px). Every stage of §4.2 passes on every frame except
-the fit row, whose tolerance needs Xuan's decision (see "Fit tolerance"). Next: report to Xuan (PLAN: "report it
-before moving on"), then Phase 7 (results).
+**Phase 7 — results: done** (2026-12-07). `result.ts` (build_result, pairs.csv, calibration.json) and `panel.ts`
+(the 2×2 summary as SVG) are written. Fed with Python's calibration, the TS result.json equals Python's on all 27
+calibrated frames (same structure and entries, numbers within one unit of their rounding); end to end from the file
+it matches within the §4.3 tolerance; and it loads unchanged in the current viewer (`ascal/web/static/app.js`). Next:
+Phase 8 (web app).
+
+Phase 6 (the parity milestone) was reviewed and approved by Xuan on 2026-12-07, with the fit tolerance below.
 
 ## Environment
 
@@ -106,7 +107,7 @@ run parity -- --all --report parity/report-local.md`, about 25 min; the report i
 | catalog | PASS (max 1.3e-12°) | PASS (max 7.2e-12°) | every `sky_stars` list of the run: same stars and order |
 | model | PASS | PASS (24 calibrated frames) | dict round trip identical; derived values ≤ 2.3e-13; unit grid ≤ 1e-8 px on 10 models (mirror, decentering, tilt, 3 radial terms) |
 | calibration.json | PASS | — | TS writes the bytes of Python's `json.dumps(indent=1)` (`pyjson.ts`); only derived values may differ in the last bit |
-| fit (TRF) | PASS (tolerance pending approval) | 27 of 29 frames pass | 1831 fits: 12 beyond max(1e-5, 4 × noise), largest difference 2.6e-3 px; see "Fit tolerance" |
+| fit (TRF) | PASS | PASS with 12 approved exceptions | 1831 fits: 12 beyond max(1e-5, 4 × noise), largest difference 2.6e-3 px; see "Fit tolerance" |
 | decode | PASS | PASS | JPEG, PNG, FITS, FITS.gz and the DFN NEF: sha256 of the float32 plane identical |
 | time | PASS | PASS | every `read_exif` and `frame_time` call of the run |
 | disc | PASS | PASS | `sky_disc` and the detection mask (`disc_mask`) identical |
@@ -121,6 +122,8 @@ run parity -- --all --report parity/report-local.md`, about 25 min; the report i
 | refine | PASS | PASS | 178 refinements: identical pairs and masks, models ≤ 2.5e-5 px; the rejected ones raise Python's message |
 | gate | PASS | PASS | identical decisions and messages |
 | cascade (end to end, §4.3) | PASS | PASS | outcome, accepted step, pairs, median, rms and model identical within tolerance on every frame (models ≤ 6.1e-6 px); the 5 error frames raise Python's error. MASCOT: two radial priors converge to the same fit and the last bit of the score picks a different label (same pairs and model) |
+| result (build_result) | PASS | PASS | fed with Python's calibration and frame: result.json identical in structure and entries, every number within one unit of its rounding (unrounded statistics within 1e-9); the detections layer is compared as a set (its order of equal fluxes comes from x86-simd-sort). pairs.csv is byte-identical to the worker's f-string on the same result |
+| result.json end to end | PASS | PASS | in the cascade stage: the result.json of the TS calibration against Python's, same entries, coordinates ≤ 2.4e-7 px |
 | extra | PASS | — | several frames with decentering, `initial` (direct and mirrored) and `evaluate` (with and without the photometric gate) on the examples, against `ts/parity/golden/extra.json.gz` (`make_extra.py`) |
 
 Numerical primitives (`npm test`, expected values from `make_unit.py`, synthetic inputs):
@@ -180,8 +183,8 @@ accepts `max(1e-5 px, 4 × noise)`.
 On the whole test set (1831 fits) 12 fits on 5 frames go beyond that: 3 inside one `robust_fit` of DFN (3e-5 px
 with a measured noise of 3–6e-6 px) and 9 on fits of wrong poses in the frames that end in an error (up to 2.6e-3 px;
 there the 8 perturbations happen not to move the fit, so the measured noise is 0). None changes a pair, a mask, a
-gate decision or an outcome: `refine` (1e-4 px) and the end-to-end rows pass on every frame. Proposal for Xuan:
-accept `max(1e-4 px, 4 × noise)` for single fits, or keep 4 × noise and accept these 12 as explained.
+gate decision or an outcome: `refine` (1e-4 px) and the end-to-end rows pass on every frame. **Decision (Xuan,
+2026-12-07):** the tolerance `max(1e-5 px, 4 × noise)` is approved and these 12 cases are accepted as explained.
 
 ### Notes from Phase 5
 
@@ -242,11 +245,22 @@ accept `max(1e-4 px, 4 × noise)` for single fits, or keep 4 × noise and accept
   the first `w - w % 4` outputs of each row (LT's Hough input); `resizeAreaF32` now does the same.
 - `jq4825` is marked unsuitable in the manifest but calibrates with ascal 1.0; TS does the same.
 
+### Notes from Phase 7
+
+- `build_result` runs outside `config.options(elev=...)` in the worker, so its catalogue and constellation layers
+  are refracted with elev 0 (the calibration itself uses the site's elevation). The port does the same; with the
+  site's elevation 3 to 4 catalogue stars at the edge of the sensor change.
+- The summary panel (`panel.ts`) is an SVG with the frame embedded as a PNG data URL (`displayImage` + `io`'s
+  `encodePng`). Same layout and content as `plots.calibration_panel`, not pixel-identical (PLAN §5.6). Rasterised
+  with headless Chrome for the check; in the web app the browser draws it (and can export it as PNG through a canvas).
+- The viewer was checked with the TS result of zro_0708 behind a small static server that mimics `api/config` and
+  `api/examples/<id>/...`: layers, tables and charts render as with Python's result.
+- `display.jpg` (the colour frame for the viewer) is not ported: in the browser the original image (or a stretched
+  plane for FITS and raw) is drawn directly. That is a Phase 8 task.
+
 ## Open questions for Xuan
 
-- `git push` from this machine returns 403: a token is needed.
-- The fit tolerance (see "Fit tolerance"): `max(1e-4 px, 4 × noise)`, or 4 × noise with the 12 exceptions explained.
-- Phase 6 is the parity milestone: Xuan should review it before Phase 7.
+- `git push` from this machine returns 403: Xuan will provide a token later.
 - Other camera raw formats (CR2, CR3, ARW, RAF...) if users send them: only the DFN NEF is checked.
 - The reference depends on the CPU (glibc's exp and OpenCV's blur use FMA on AVX2 machines): the dumps should be
   made on a machine with AVX2 + FMA, as this one (i5-12400F).
@@ -302,3 +316,5 @@ Both are harmless and were left as they are (PLAN §0 rule 1):
   `npsort.ts`, `cv/distance.ts`; parity stages pose, quickpose, associate, refine, gate, cascade, extra. All stages
   pass on the 32 frames except 12 single fits (fit tolerance question). The DFN NEF decodes bit-identically (closes
   the Phase 4 raw row). Parity milestone.
+- 2026-12-07 — Phase 6 approved by Xuan (fit tolerance included). Phase 7: `result.ts`, `panel.ts`, `io/pngenc.ts`,
+  public API in `core/src/index.ts`; parity stage result; the TS result.json loads in the current viewer.
