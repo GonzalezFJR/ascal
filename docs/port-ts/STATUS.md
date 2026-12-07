@@ -4,8 +4,8 @@ Plan: [`PLAN.md`](PLAN.md). Update this file at the end of every work session.
 
 ## Current phase
 
-**Phase 0 — done for the 3 committed examples; the test set is pending** (it is not on the machine used on
-2026-12-07, see below). Next: Phase 1.
+**Phase 3 — numerical primitives (next).** Phases 0–2 are done for the 3 committed examples. The test-set part of
+Phase 0 is pending: the test set is not on the machine used on 2026-12-07 (see below).
 
 ## Environment
 
@@ -56,9 +56,14 @@ Findings:
 
 ## Parity by stage
 
+`npm run parity -- --stage <names>` (from `ts/`). Unit tests against Python values: `npm test` (expected values
+from `ts/parity/unit/make_unit.py`).
+
 | Stage | Examples (3) | Test set (29) | Notes |
 |---|---|---|---|
-| | | | |
+| catalog | PASS (max 1.3e-12°) | pending | every `sky_stars` list of the run: same stars and order |
+| model | PASS | pending | dict round trip identical; derived values ≤ 2.3e-13; unit grid ≤ 1e-8 px on 10 models (mirror, decentering, tilt, 3 radial terms) |
+| calibration.json | PASS | — | TS writes the bytes of Python's `json.dumps(indent=1)` (`pyjson.ts`); only derived values may differ in the last bit |
 
 ## Open questions for Xuan
 
@@ -66,9 +71,20 @@ Findings:
 
 ## Python oddities found during the port
 
-- (none yet)
+Both are harmless and were left as they are (PLAN §0 rule 1):
+
+- `ascal/data/hipparcos_mag65.json` has 4 stars with `NaN` RA/Dec (HIP 55203 Alula Australis, 78727, 115125,
+  31067: Hipparcos entries without an astrometric solution of their own). They drop out because `NaN >= min_alt` is
+  false. The TS port keeps them as NaN so that the order is the same.
+- `CameraModel.theta` (Newton, 30 iterations) does not converge for radii beyond the maximum of r(θ): it
+  oscillates and returns a value that depends on the last bit. This only affects `unproject` of pixels outside the
+  image circle of the model.
 
 ## Log
 
 - 2026-12-07 — Plan, feasibility study and scripts committed.
 - 2026-12-07 — Phase 0: reference venv, `make_golden.py`, determinism check, baseline for the 3 examples.
+- 2026-12-07 — Phase 1: npm workspace in `ts/` (TypeScript 7, Vitest 5, Biome 2; Node runs the `.ts` sources
+  directly, so parity needs no build), data generator, parity harness.
+- 2026-12-07 — Phase 2: `catalog.ts`, `model.ts`, `config.ts`, `time.ts` (instants in µs, as Python's datetime),
+  `numeric/pymath.ts` (numpy's `arange` length rule, `percentile`, `rint`, Python's `round` and `repr`), `pyjson.ts`.

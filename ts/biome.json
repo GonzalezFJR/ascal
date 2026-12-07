@@ -39,9 +39,7 @@
   },
   "overrides": [
     {
-      "includes": [
-        "parity/**"
-      ],
+      "includes": ["parity/**", "**/test/**"],
       "linter": {
         "rules": {
           "suspicious": {

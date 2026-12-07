@@ -6,7 +6,7 @@
   "description": "Image decoding for ascal: FITS, PNG, TIFF, JPEG and camera raw to a float32 luminance plane",
   "exports": {
     ".": "./src/index.ts",
-    "./*": "./src/*"
+    "./*": "./src/*.ts"
   },
   "dependencies": {
     "@ascal/core": "0.0.0"

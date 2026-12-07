@@ -6,7 +6,7 @@
   "description": "ascal calibration pipeline in pure TypeScript (no DOM, no Node APIs)",
   "exports": {
     ".": "./src/index.ts",
-    "./*": "./src/*"
+    "./*": "./src/*.ts"
   },
   "sideEffects": false
 }
