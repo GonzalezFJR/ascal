@@ -4,8 +4,9 @@ Plan: [`PLAN.md`](PLAN.md). Update this file at the end of every work session.
 
 ## Current phase
 
-**Phase 3 — numerical primitives (next).** Phases 0–2 are done for the 3 committed examples. The test-set part of
-Phase 0 is pending: the test set is not on the machine used on 2026-12-07 (see below).
+**Phase 4 — input (next).** Phases 0–3 are done for the 3 committed examples. The test-set part of Phase 0 is
+pending: the test set is not on the machine used on 2026-12-07 (see below). The Phase 3 exit criterion (TRF on every
+`refine.json` fit) passes with a redefined tolerance that needs Xuan's approval (see "Fit tolerance").
 
 ## Environment
 
@@ -64,10 +65,49 @@ from `ts/parity/unit/make_unit.py`).
 | catalog | PASS (max 1.3e-12°) | pending | every `sky_stars` list of the run: same stars and order |
 | model | PASS | pending | dict round trip identical; derived values ≤ 2.3e-13; unit grid ≤ 1e-8 px on 10 models (mirror, decentering, tilt, 3 radial terms) |
 | calibration.json | PASS | — | TS writes the bytes of Python's `json.dumps(indent=1)` (`pyjson.ts`); only derived values may differ in the last bit |
+| fit (TRF) | PASS (tolerance pending approval) | pending | 99 fits of `refine`/`robust_fit`: max 2.4e-4 px, all within max(1e-5, 4 × noise), max d/noise 2.43; nfev ±1 |
+
+Numerical primitives (`npm test`, expected values from `make_unit.py`, synthetic inputs):
+
+| Primitive | File | Result |
+|---|---|---|
+| cKDTree build and k-NN query (k = 1, 2, 10; leafsize 10, 16; duplicates; k > n) | `numeric/kdtree.ts` | identical: build permutation (`tree.indices`), distances and indices |
+| astropy `SigmaClip(3, 10)` fast path; `np.nanmedian`, `np.nanstd` on float32 | `numeric/stats.ts` | identical bounds, clipped pixels, medians, std |
+| numpy pairwise sums (float32, float64) | `numeric/stats.ts` | identical |
+| `ndimage.convolve` (constant), `maximum_filter` (box), `generic_filter(nanmedian, 3×3, NaN)` | `numeric/ndimage.ts` | identical |
+| B-spline prefilter (reflect) and photutils' zoom interpolator (`grid_mode`, crop, clip) | `numeric/ndimage.ts` | coefficients ≤ 1e-12; output identical (float32) |
+| Background2D mesh IDW fill (`ShepardIDWInterpolator`, 10 neighbours) | `numeric/idw.ts` | identical |
+| `curve_fit` (MINPACK `lmdif`) on 60 synthetic star cut-outs | `numeric/lm.ts` | same outcome and acceptance; accepted fits ≤ 1e-6 relative, nfev ±1 |
+
+### Fit tolerance
+
+PLAN §4.2 asks for `fit` within 1e-5 px of Python. That cannot be met by any port, because Python itself does not
+meet it against itself: perturbing the detected positions by one ulp (8 patterns, `nextafter` up or down) moves
+Python's fitted model by up to 2.3e-4 px on these frames. The fits are flat in some directions (f, k and the tilt
+trade off), so last-bit differences in the residuals (V8's `sin`, `cos`, `atan2`, `hypot`, `exp` are not glibc's,
+see the feasibility notes) move the solution along the flat valley. The parity stage therefore measures this noise
+for each fit (in TS, with the same 8 patterns) and accepts `max(1e-5 px, 4 × noise)`. All 99 fits pass with
+d/noise ≤ 2.43; the largest difference is 2.4e-4 px, 600 times below the end-to-end model tolerance (0.15 px).
 
 ## Open questions for Xuan
 
 - The test set must be run on the laptop (see above).
+- Approve the fit tolerance `max(1e-5 px, 4 × noise)` instead of a flat 1e-5 px (see "Fit tolerance").
+
+## Notes from Phase 3 (things the plan got wrong or did not say)
+
+- photutils 3.0 filters the background mesh with `generic_filter(nanmedian, mode="constant", cval=NaN)`, not
+  mode "reflect" as PLAN §5.3 says. The port follows the code.
+- Background2D's IDW queries 10 neighbours on an integer grid, so equal distances are the rule and which boxes are
+  used depends on cKDTree's tie order. `kdtree.ts` therefore ports cKDTree itself (median split with libstdc++'s
+  `nth_element` and `partition`, scipy's heaps and traversal), not a grid search. The same tree serves
+  `unique_mutual` and `frame_zero_point`.
+- astropy's sigma clip computes the median with Wirth's in-place selection and then sums the mean in the order that
+  selection leaves; `stats.ts` reproduces it, so the bounds are bit-identical.
+- scipy's C translation of MINPACK `qrfac` reads one element past the column when it recomputes a column norm
+  (`enorm(m - j, ...)` from row j + 1). `lm.ts` reproduces it (the extra element is the first of the next column).
+- C's `fmax`/`fmin` ignore NaN while `Math.max`/`Math.min` propagate it, and `Math.max` treats signed zeros
+  differently from C ternaries. The ports keep C's comparisons; Biome's `useMathMinMax` rule is off for that reason.
 
 ## Python oddities found during the port
 
@@ -88,3 +128,6 @@ Both are harmless and were left as they are (PLAN §0 rule 1):
   directly, so parity needs no build), data generator, parity harness.
 - 2026-12-07 — Phase 2: `catalog.ts`, `model.ts`, `config.ts`, `time.ts` (instants in µs, as Python's datetime),
   `numeric/pymath.ts` (numpy's `arange` length rule, `percentile`, `rint`, Python's `round` and `repr`), `pyjson.ts`.
+- 2026-12-07 — Phase 3: TRF least squares (`lsq.ts`, `linalg.ts`, `fit.ts`), MINPACK `lmdif` (`lm.ts`), cKDTree
+  (`kdtree.ts`), astropy sigma clip and numpy reductions (`stats.ts`), ndimage filters and spline zoom
+  (`ndimage.ts`), Shepard IDW (`idw.ts`). Everything except the two fitters is bit-identical on the unit cases.
