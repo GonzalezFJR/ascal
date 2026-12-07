@@ -4,12 +4,12 @@ Plan: [`PLAN.md`](PLAN.md). Update this file at the end of every work session.
 
 ## Current phase
 
-**Phase 5 — detection: done on the 3 examples** (test set pending, as for every phase). sky disc, Background2D,
-DAOStarFinder, `detect_stars` (tiled included), `estimate_fwhm`, `load_frame` from the file, `redetect`, the Hough
-disc candidates and `disc_hypotheses` are bit-identical. Next: Phase 6 (matching, fitting and the cascade).
-Phases 0–4 are done for the 3 committed examples (Phase 4: real raw frames pending). The test-set part of Phase 0 is
-pending: the test set is not on the machine used on 2026-12-07 (see below). The Phase 3 exit criterion (TRF on every
-`refine.json` fit) passes with a redefined tolerance that needs Xuan's approval (see "Fit tolerance").
+**Phase 6 — matching, fitting and the cascade: parity milestone reached** on the 3 examples and the 29 frames of
+the test set (2026-12-07). TS alone, from the file, gives the same outcome on every frame, the same accepted cascade
+step (disc, detection level, parity, radial prior, with one documented tie), the same pairs and median residual, and
+models within 6e-6 px of Python's (the §4.3 tolerance is 0.15 px). Every stage of §4.2 passes on every frame except
+the fit row, whose tolerance needs Xuan's decision (see "Fit tolerance"). Next: report to Xuan (PLAN: "report it
+before moving on"), then Phase 7 (results).
 
 ## Environment
 
@@ -30,8 +30,8 @@ pending: the test set is not on the machine used on 2026-12-07 (see below). The 
 - Tiled detection runs with `workers=1`, so its calls are recorded in-process. This gives the same result as the
   process pool.
 - `ts/parity/make_golden_all.sh` runs the examples (→ `ts/parity/golden/`, committed). With `ASCAL_BENCH_DIR`
-  it also runs the test set (→ `ts/parity/golden-local/`). `bench_cases.py` reads `manifest.csv`; it was written
-  without seeing the file, so its column aliases may need adjusting.
+  it also runs the test set (→ `ts/parity/golden-local/`). `bench_cases.py` reads `manifest.csv` (checked on the real
+  file; it also finds the FAT copies, where ':' in file names became '_').
 - **Determinism:** two runs give identical dumps (`compare_golden.py`, which ignores timings) on the 3 examples. The
   dumps are also identical with single-threaded BLAS/OpenMP (what the script sets) and with the default thread
   counts.
@@ -98,20 +98,30 @@ Findings:
 `npm run parity -- --stage <names>` (from `ts/`). Unit tests against Python values: `npm test` (expected values
 from `ts/parity/unit/make_unit.py`).
 
+Run of 2026-12-07 on the 3 examples and the 29 test-set frames (`ASCAL_BENCH_DIR=/media/xuan/C0D8-605D/dataset npm
+run parity -- --all --report parity/report-local.md`, about 25 min; the report is gitignored).
+
 | Stage | Examples (3) | Test set (29) | Notes |
 |---|---|---|---|
-| catalog | PASS (max 1.3e-12°) | pending | every `sky_stars` list of the run: same stars and order |
-| model | PASS | pending | dict round trip identical; derived values ≤ 2.3e-13; unit grid ≤ 1e-8 px on 10 models (mirror, decentering, tilt, 3 radial terms) |
+| catalog | PASS (max 1.3e-12°) | PASS (max 7.2e-12°) | every `sky_stars` list of the run: same stars and order |
+| model | PASS | PASS (24 calibrated frames) | dict round trip identical; derived values ≤ 2.3e-13; unit grid ≤ 1e-8 px on 10 models (mirror, decentering, tilt, 3 radial terms) |
 | calibration.json | PASS | — | TS writes the bytes of Python's `json.dumps(indent=1)` (`pyjson.ts`); only derived values may differ in the last bit |
-| fit (TRF) | PASS (tolerance pending approval) | pending | 99 fits of `refine`/`robust_fit`: max 2.4e-4 px, all within max(1e-5, 4 × noise), max d/noise 2.43; nfev ±1 |
-| decode | PASS (JPEG, sha256 of the float32 plane) | pending | see "Input" below for the other formats |
-| time | PASS | pending | every `read_exif` and `frame_time` call of the run |
-| disc | PASS | pending | `sky_disc` and the detection mask (`disc_mask`) identical |
-| background | PASS | pending | every Background2D call: box statistics, meshes, medians, full background identical (0.8–0.9 s per 12 Mpx frame) |
-| daofind | PASS | pending | every DAOStarFinder call (9): all columns identical (x, y, sharpness, roundness1/2, peak, flux); mag and daofind_mag are not ported (unused) |
-| fwhm | PASS | pending | every `curve_fit` of `estimate_fwhm` (1238): popt, nfev and ier identical; `estimate_fwhm` identical |
-| hough | PASS | pending | `HoughCircles` on the recorded image (98, 28, 79 circles), its input image (sha256), `robust_disc_candidates` and `disc_hypotheses` identical. `HoughCircles` takes 0.3–2 s (radius estimation: centres × edge points; Phase 9) |
-| detections | PASS | pending | every `detect_stars` call and `load_frame` from the file (TS decode): detections, background, noise, FWHM, box size identical. TS 5.6–6.2 s vs Python 6.5–6.8 s per 12 Mpx frame (single thread) |
+| fit (TRF) | PASS (tolerance pending approval) | 27 of 29 frames pass | 1831 fits: 12 beyond max(1e-5, 4 × noise), largest difference 2.6e-3 px; see "Fit tolerance" |
+| decode | PASS | PASS | JPEG, PNG, FITS, FITS.gz and the DFN NEF: sha256 of the float32 plane identical |
+| time | PASS | PASS | every `read_exif` and `frame_time` call of the run |
+| disc | PASS | PASS | `sky_disc` and the detection mask (`disc_mask`) identical |
+| background | PASS | PASS | every Background2D call (135), tiles included: box statistics, meshes, medians, full background identical |
+| daofind | PASS | PASS | every DAOStarFinder call (135): all columns identical; mag and daofind_mag are not ported (unused) |
+| fwhm | PASS | PASS | every `curve_fit` of `estimate_fwhm`: popt, nfev and ier identical; `estimate_fwhm` identical |
+| hough | PASS | PASS | `HoughCircles`, its input image, `robust_disc_candidates` and `disc_hypotheses` identical (the 2 × 2 area resize had to follow OpenCV's SIMD order, see notes). `HoughCircles` takes up to 2 s (Phase 9) |
+| detections | PASS | PASS | every `detect_stars` call (tiled: DFN, KLCAM, ALPACA) and `load_frame` from the file: identical. 12 Mpx: TS 5.6–6.2 s vs Python 6.5–6.8 s; DFN 36 Mpx: 21.8 vs 25.4 s (single thread) |
+| pose (DistMap, raster_pose) | PASS | PASS | every pose count cube identical (204 searches × 23 cubes) and the candidates identical, ties in numpy's order |
+| quickpose | PASS | PASS | same scores; fitted positions within the fit tolerance (max d/noise 1.08) |
+| associate | PASS | PASS | identical pairs (alt/az within the catalogue tolerance) |
+| refine | PASS | PASS | 178 refinements: identical pairs and masks, models ≤ 2.5e-5 px; the rejected ones raise Python's message |
+| gate | PASS | PASS | identical decisions and messages |
+| cascade (end to end, §4.3) | PASS | PASS | outcome, accepted step, pairs, median, rms and model identical within tolerance on every frame (models ≤ 6.1e-6 px); the 5 error frames raise Python's error. MASCOT: two radial priors converge to the same fit and the last bit of the score picks a different label (same pairs and model) |
+| extra | PASS | — | several frames with decentering, `initial` (direct and mirrored) and `evaluate` (with and without the photometric gate) on the examples, against `ts/parity/golden/extra.json.gz` (`make_extra.py`) |
 
 Numerical primitives (`npm test`, expected values from `make_unit.py`, synthetic inputs):
 
@@ -141,7 +151,7 @@ Numerical primitives (`npm test`, expected values from `make_unit.py`, synthetic
 | PNG | `png.ts` | 1/4/8/16-bit grey, 8/16-bit RGB and RGBA, grey+alpha, palette, tRNS, Adam7 | OpenCV's channel layout (tRNS → 4 channels) |
 | TIFF | `tiff.ts` | 8/16-bit grey and RGB, 8-bit RGBA, float32 grey; none/LZW/Deflate/PackBits; predictor 2 (LZW) | tiled files are decoded but no test file has tiles yet. Subset: palette, MinIsWhite, bi-level, separate planes, JPEG compression and orientations other than top-left fail with an explicit error. 8-bit RGBA is premultiplied as libtiff's RGBA interface does |
 | FITS | `fits.ts` | BITPIX 8/16/32/−32/−64, BZERO/BSCALE, unsigned 16-bit, BLANK, NaN, colour cubes, first HDU without data, `.gz` | astropy's scaled dtypes (float32 for BITPIX 8/16) |
-| Camera raw | `raw.ts` + `wasm/raw.wasm` | 9 synthetic DNGs: 4 CFA patterns, black/white levels with AsShotNeutral, 12-bit packed, orientations 3 and 6, odd size | LibRaw 0.22.1 (byte-identical to rawpy 0.27.1's bundled copy) with rawpy's exact parameters, built by `vendor/libraw/build.sh`. Also checked by hand: a 65 536-value ramp (the whole 16-bit gamma curve) and all 8 orientations are identical. **No real camera file yet** |
+| Camera raw | `raw.ts` + `wasm/raw.wasm` | 9 synthetic DNGs: 4 CFA patterns, black/white levels with AsShotNeutral, 12-bit packed, orientations 3 and 6, odd size | LibRaw 0.22.1 (byte-identical to rawpy 0.27.1's bundled copy) with rawpy's exact parameters, built by `vendor/libraw/build.sh`. Also checked by hand: a 65 536-value ramp (the whole 16-bit gamma curve) and all 8 orientations are identical. **Real frame:** the DFN NEF (Nikon, 36 Mpx) of the test set is identical |
 | EXIF | `exif.ts` | JPEG APP1, PNG eXIf, TIFF IFD0; IFD0 fallbacks; bad dates; rationals; strings | Pillow 12's semantics, Python's try-block order |
 | time | `time.ts` | file-name timestamps, EXIF, FITS DATE-OBS (+TIME-OBS), explicit times, IANA zones (DST gap and overlap in Madrid and New York, Kolkata, Chatham) | zoneinfo's `fold=0` via `Intl` |
 
@@ -155,18 +165,23 @@ Notes:
   error where rawpy would read them. rawpy opens a path (`open_file`); the port opens the bytes (`open_buffer`).
 - astrotools' LibRaw build (PLAN §5.1) was not on this machine; the wrapper (`vendor/libraw/ascal_raw.cpp`) was
   written from rawpy's `Params` and `apply_params`, error checks included (`error_count`).
-- The PLAN's test frame for raw (DFN NEF) and other real raw formats (CR2, CR3, ARW, RAF, ORF, RW2) are needed to
-  close the raw row: run `ASCAL_BENCH_DIR=... ts/parity/make_golden_all.sh` and the decode stage on the laptop.
+- The PLAN's test frame for raw (DFN NEF) decodes bit-identically (2026-12-07). Other raw formats (CR2, CR3, ARW,
+  RAF, ORF, RW2) have not been seen yet.
 
 ### Fit tolerance
 
 PLAN §4.2 asks for `fit` within 1e-5 px of Python. That cannot be met by any port, because Python itself does not
 meet it against itself: perturbing the detected positions by one ulp (8 patterns, `nextafter` up or down) moves
-Python's fitted model by up to 2.3e-4 px on these frames. The fits are flat in some directions (f, k and the tilt
-trade off), so last-bit differences in the residuals (V8's `sin`, `cos`, `atan2`, `hypot`, `exp` are not glibc's,
-see the feasibility notes) move the solution along the flat valley. The parity stage therefore measures this noise
-for each fit (in TS, with the same 8 patterns) and accepts `max(1e-5 px, 4 × noise)`. All 99 fits pass with
-d/noise ≤ 2.43; the largest difference is 2.4e-4 px, 600 times below the end-to-end model tolerance (0.15 px).
+Python's fitted model by up to 2.3e-4 px on the examples. The fits are flat in some directions (f, k and the tilt
+trade off), so last-bit differences in the residuals (V8's `sin`, `cos`, `atan2` are not glibc's) move the solution
+along the flat valley. The parity stage measures this noise for each fit (in TS, with the same 8 patterns) and
+accepts `max(1e-5 px, 4 × noise)`.
+
+On the whole test set (1831 fits) 12 fits on 5 frames go beyond that: 3 inside one `robust_fit` of DFN (3e-5 px
+with a measured noise of 3–6e-6 px) and 9 on fits of wrong poses in the frames that end in an error (up to 2.6e-3 px;
+there the 8 perturbations happen not to move the fit, so the measured noise is 0). None changes a pair, a mask, a
+gate decision or an outcome: `refine` (1e-4 px) and the end-to-end rows pass on every frame. Proposal for Xuan:
+accept `max(1e-4 px, 4 × noise)` for single fits, or keep 4 × noise and accept these 12 as explained.
 
 ### Notes from Phase 5
 
@@ -206,12 +221,33 @@ d/noise ≤ 2.43; the largest difference is 2.4e-4 px, 600 times below the end-t
   distance is within 1 ulp of a ring threshold (expected about 1e-4 times per frame, moving one pixel in a median
   of thousands). Python's `math.hypot` is correctly rounded and V8's `Math.hypot` is not (`libm.hypot` replaces it).
 
+### Notes from Phase 6
+
+- `cv2.distanceTransform(DIST_L2, 3)` runs IPP's `ippiDistanceTransform_3x3_8u32f` in opencv-python, not
+  OpenCV's fixed-point code (which `cv/distance.ts` also ports, checked with IPP off). IPP's result is close to a
+  float32 chamfer but not identical (1–3 ulp on far pixels: it propagates along rows with fewer roundings). The pose
+  search only compares the map with a tolerance, so `cascade.ts` uses the float32 chamfer; every count cube of the
+  run is identical.
+- numpy's `argsort` of the int16 count cube uses its generic introsort (numpy has SIMD argsort for 32 and 64-bit
+  types only); `numeric/npsort.ts` ports it, and the pose candidates come out in Python's order, ties included.
+  `np.argsort(-flux)` (float64, x86-simd-sort) is not ported: the TS order breaks flux ties by index. No frame had a
+  flux tie at the 250/400/1500 cuts (the associate and pose rows are identical).
+- Python's `format(x, ".2f")` rounds exact binary ties to even while JS `toFixed` rounds them up; the gate and
+  refine messages are re-read by `_tight_but_short`, so `pyFixed` reproduces Python.
+- The mirrored frame of the cascade uses the disc hypothesis of the direct frame (Python oddity, kept): for a
+  mirrored parity the disc centre is not mirrored. It does not matter for centred discs.
+- The radial prior reported by `calibrate_fast` is the one whose refinement scores best; when two priors converge
+  to the same fit (MASCOT: scores 1054.64695 and 1054.64686) the choice follows the last bits of the fit.
+- `cv2.resize(INTER_AREA)` by exactly 2 × 2 on float32 takes a SIMD path that sums (r00 + r01) + (r10 + r11) for
+  the first `w - w % 4` outputs of each row (LT's Hough input); `resizeAreaF32` now does the same.
+- `jq4825` is marked unsuitable in the manifest but calibrates with ascal 1.0; TS does the same.
+
 ## Open questions for Xuan
 
-- The test set must be run on the laptop (see above).
-- Real camera raw files (the DFN NEF and any other format the users send) to close the raw decode row.
 - `git push` from this machine returns 403: a token is needed.
-- Approve the fit tolerance `max(1e-5 px, 4 × noise)` instead of a flat 1e-5 px (see "Fit tolerance").
+- The fit tolerance (see "Fit tolerance"): `max(1e-4 px, 4 × noise)`, or 4 × noise with the 12 exceptions explained.
+- Phase 6 is the parity milestone: Xuan should review it before Phase 7.
+- Other camera raw formats (CR2, CR3, ARW, RAF...) if users send them: only the DFN NEF is checked.
 - The reference depends on the CPU (glibc's exp and OpenCV's blur use FMA on AVX2 machines): the dumps should be
   made on a machine with AVX2 + FMA, as this one (i5-12400F).
 
@@ -262,3 +298,7 @@ Both are harmless and were left as they are (PLAN §0 rule 1):
 - 2026-12-07 — Phase 5 (part 3): glibc log1p, correctly rounded hypot, `np.percentile` on float32, uint8
   GaussianBlur, Sobel, Canny, `HoughCircles`, `robust_disc_candidates`, `disc_hypotheses`; `load_frame` checked
   from the file. Phase 5 done on the examples.
+- 2026-12-07 — Test set dumps (29 frames) and baseline. Phase 6: `match.ts`, `calibrate.ts`, `cascade.ts`,
+  `npsort.ts`, `cv/distance.ts`; parity stages pose, quickpose, associate, refine, gate, cascade, extra. All stages
+  pass on the 32 frames except 12 single fits (fit tolerance question). The DFN NEF decodes bit-identically (closes
+  the Phase 4 raw row). Parity milestone.

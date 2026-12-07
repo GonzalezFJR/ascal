@@ -15,6 +15,7 @@ import { type Frame as CalFrame, detectFrame } from "@ascal/core/detect/frame";
 import type { Detections } from "@ascal/core/detect/stars";
 import { associate, Pairs } from "@ascal/core/match";
 import { CameraModel } from "@ascal/core/model";
+import { median } from "@ascal/core/numeric/pymath";
 import { parseIso } from "@ascal/core/time";
 import { decodeImage, frameTime } from "@ascal/io";
 import { bools, cached, dump, type Event, events, type Frame, f64, PARITY_DIR } from "./golden.ts";
@@ -389,11 +390,33 @@ export const STAGES_MATCH: Record<string, (frame: Frame) => Row[] | Promise<Row[
     const ps = py.summary;
     const acc = res.info.cascade?.accepted ?? {};
     const pacc = events(frame, "cascade", "calibrate_fast")[0]?.out?.log ?? {};
+    // radial prior: a tie (two priors converging to the same fit) is decided by the last bit of the score
+    const tsPrior = JSON.stringify(res.info.cascade?.radial_prior);
+    const pyPrior = JSON.stringify(pacc.radial_prior);
+    let priorNote = "";
+    let samePrior = tsPrior === pyPrior;
+    if (!samePrior) {
+      const fits = events(frame, "refine", "refine").filter((e) => e.out);
+      const stat = (k: string) => {
+        const e = fits.filter((x) => JSON.stringify(x.args.model.k) === k).pop();
+        if (!e) return null;
+        const keep = bools(e.out.inliers);
+        const d = model(e.out.model);
+        const r = new CalibrationResult(d, pairsFrom(e.out.pairs), Uint8Array.from(keep, Number));
+        return [r.nInliers, median(r.inlierResiduals())];
+      };
+      const a = stat(tsPrior);
+      const b = stat(pyPrior);
+      // same pairs and medians within the refine tolerance (1e-4 px): the scores differ below the noise of the fits
+      samePrior = !!a && !!b && a[0] === b[0] && Math.abs(a[1] - b[1]) <= 1e-4;
+      if (samePrior)
+        priorNote = ` (prior ${tsPrior} vs ${pyPrior}: tie: same pairs and medians within 1e-4 px in Python)`;
+    }
     const sameStep =
       acc.disc === pacc.accepted?.disc &&
       acc.detection === pacc.accepted?.detection &&
       acc.parity === pacc.accepted?.parity &&
-      JSON.stringify(res.info.cascade?.radial_prior) === JSON.stringify(pacc.radial_prior);
+      samePrior;
     const dn = Math.abs(s.n_pairs - ps.n_pairs);
     const checks = {
       step: sameStep,
@@ -408,7 +431,7 @@ export const STAGES_MATCH: Record<string, (frame: Frame) => Row[] | Promise<Row[
         "cascade",
         frame.id,
         ok,
-        `${s.n_pairs} vs ${ps.n_pairs} pairs, median ${s.median_px.toFixed(3)} vs ${ps.median_px.toFixed(3)}, model max ${fmt(g.max)} / median ${fmt(g.median)} px, step ${sameStep ? "same" : `${JSON.stringify([acc.disc, acc.detection, acc.parity])} vs ${JSON.stringify([pacc.accepted?.disc, pacc.accepted?.detection, pacc.accepted?.parity])}`}${
+        `${s.n_pairs} vs ${ps.n_pairs} pairs, median ${s.median_px.toFixed(3)} vs ${ps.median_px.toFixed(3)}, model max ${fmt(g.max)} / median ${fmt(g.median)} px, step ${sameStep ? `same${priorNote}` : `${JSON.stringify([acc.disc, acc.detection, acc.parity])} vs ${JSON.stringify([pacc.accepted?.disc, pacc.accepted?.detection, pacc.accepted?.parity])}`}${
           ok
             ? ""
             : ` [${Object.entries(checks)

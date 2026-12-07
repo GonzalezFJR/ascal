@@ -17,6 +17,9 @@ export function resizeAreaF32(src: Float32Array, sw: number, sh: number, dw: num
   return fast ? areaFast(src, sw, sh, dw, dh, isx, isy) : area(src, sw, sh, dw, dh, scaleX, scaleY);
 }
 
+/** vector lanes of the float32 SIMD loops of resize.cpp (SSE baseline) */
+const VLANES = 4;
+
 function areaFast(src: Float32Array, sw: number, sh: number, dw: number, dh: number, sx: number, sy: number) {
   const dst = new Float32Array(dw * dh);
   const areaN = sx * sy;
@@ -29,6 +32,19 @@ function areaFast(src: Float32Array, sw: number, sh: number, dw: number, dh: num
     const w = sy0 + sy <= sh ? dwidth1 : 0;
     if (sy0 >= sh) continue;
     let dx = 0;
+    if (sx === 2 && sy === 2) {
+      // ResizeAreaFastVec_SIMD_32f (2 x 2, one channel): ((r00 + r01) + (r10 + r11)) * 0.25 on the vector part of
+      // the row, [0, w - w % lanes) (resize.cpp is built for the SSE baseline: 4 lanes); the tail takes the scalar
+      // loop below
+      const r0 = sy0 * sw;
+      const r1 = r0 + sw;
+      const end = w - (w % VLANES);
+      for (; dx < end; dx++) {
+        const p = Math.fround(src[r0 + 2 * dx] + src[r0 + 2 * dx + 1]);
+        const q = Math.fround(src[r1 + 2 * dx] + src[r1 + 2 * dx + 1]);
+        dst[dy * dw + dx] = Math.fround(Math.fround(p + q) * 0.25);
+      }
+    }
     for (; dx < w; dx++) {
       const base = sy0 * sw + dx * sx;
       let sum = 0;

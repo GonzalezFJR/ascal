@@ -68,7 +68,7 @@ def background_cases():
 def resize_cases(rng):
     out = []
     for (w, h, dw, dh) in [(64, 48, 8, 6), (83, 61, 10, 7), (100, 37, 12, 4), (41, 33, 5, 4), (40, 40, 13, 13),
-                           (17, 9, 16, 8), (30, 20, 30, 20)]:
+                           (17, 9, 16, 8), (30, 20, 30, 20), (46, 30, 23, 15), (40, 21, 20, 10), (14, 8, 7, 4)]:
         src = rng.normal(100, 30, (h, w)).astype(np.float32)
         dst = cv2.resize(src, (dw, dh), interpolation=cv2.INTER_AREA)
         out.append({"w": w, "h": h, "dw": dw, "dh": dh, "src": L(src), "sha256": sha(dst), "values": L(dst)})

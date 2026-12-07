@@ -3,7 +3,7 @@
  * compares the outputs against the tolerance of its row.
  */
 
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { skyStars } from "@ascal/core/catalog";
 import * as config from "@ascal/core/config";
@@ -394,8 +394,9 @@ export const STAGES: Record<string, Stage> = {
     for (const ev of events(frame, "disc", "disc_hypotheses")) {
       const f = ev.args;
       const [h, w] = f.shape;
-      const plane = events(frame, "decode", "read_image")[0]?.out.plane;
-      const g = plane ? (cached(plane) as Float32Array) : null;
+      // the plane the frame kept (pre-smoothed when presmooth applied): the one robust_disc_candidates received
+      const rdc = events(frame, "disc", "robust_disc_candidates").find((e) => e.parent === ev.seq);
+      const g = rdc ? (cached(rdc.args.gray) as Float32Array) : null;
       const d = discHypotheses(w, h, f.disc, g);
       const ok = JSON.stringify(d) === JSON.stringify(ev.out);
       rows.push(
@@ -502,6 +503,8 @@ export const STAGES: Record<string, Stage> = {
   /** Final model of the frame: dict round trip, derived values, and every model seen by fit(): projections of the
    * fitted pairs against the residuals implied by the dumps (<= 1e-8 px). */
   model(frame) {
+    // frames that Python could not calibrate have no result
+    if (!existsSync(join(frame.dir, "result.json.gz"))) return [];
     const res = dump<any>(frame, "result");
     const md = res.model;
     const m = CameraModel.fromDict(md);
