@@ -2,10 +2,12 @@
 
 ## Unreleased
 
-- **Browser web app online** at https://ascal.allandestars.com: the static build of the TypeScript port served by
-  CloudFront from S3 (`deploy/aws/`). The calibration runs in the visitor's browser. A small anonymous usage record
-  (outcome, errors, timings, image size; no image, file name, coordinates or IP) goes to DynamoDB through a Lambda
-  function. https://lumaria.allandestars.com/ascal/ redirects there; the Python service stays as a fallback.
+- **TypeScript port** (`ts/`): the whole calibration in TypeScript for the browser and Node, checked stage by stage
+  against the Python package on every frame of the test set; it also reads tile-compressed FITS and more raw formats.
+- **Browser web app** at https://ascal.allandestars.com: the static build of the port, served by CloudFront from S3
+  (`deploy/aws/`). The calibration runs in the visitor's browser; images are never uploaded. A small anonymous usage
+  record (outcome, errors, timings, image size; no image, file name, coordinates or IP) goes to DynamoDB through a
+  Lambda function.
 
 ## 1.0.0 (October 2026)
 

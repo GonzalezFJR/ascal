@@ -1,4 +1,4 @@
-"""Incremental ("cascade") single-frame calibration with a raster pose search (referee-round experiment).
+"""Incremental ("cascade") single-frame calibration with a raster pose search.
 
 Instead of evaluating every hypothesis (sky disc x tolerance x parity x radial prior x detection kernel), the
 hypotheses are tried in order of prior likelihood and the search stops at the first one whose calibration passes

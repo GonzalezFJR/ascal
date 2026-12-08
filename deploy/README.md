@@ -1,18 +1,14 @@
-# Python web service (fallback)
+# Server-side web app (Python)
 
-**Status: fallback.** Since December 2026 the public web app is the static browser build at
-<https://ascal.allandestars.com> (`aws/README.md`), and <https://lumaria.allandestars.com/ascal/> redirects there
-(302 in the EC2 nginx). The Python service described here keeps running so that the switch can be undone by putting
-`nginx-ascal.conf` back; retiring it is Xuan's decision.
-
-The service was `ascal.web.app` (the same app as `ascal web`) running in
-Docker on a machine with enough CPU and memory, reached by the public web server through a reverse SSH tunnel:
+`ascal web` can also run as a server: `ascal.web.app` in Docker on a machine with enough CPU and memory, reached by
+the public web server through a reverse SSH tunnel. The public site <https://ascal.allandestars.com> uses the static
+browser build instead (`aws/README.md`, `static/README.md`), which needs no compute host.
 
 ```
-browser ──https──> nginx (EC2, lumaria.allandestars.com) ── /ascal/ ──> 127.0.0.1:8790 (EC2)
-                                                                            │ reverse SSH tunnel
-                                                                            ▼
-                                                    compute host: 127.0.0.1:8790 -> container ascal-web:8000
+browser ──https──> nginx (web server) ── /ascal/ ──> 127.0.0.1:8790 (web server)
+                                                          │ reverse SSH tunnel
+                                                          ▼
+                                  compute host: 127.0.0.1:8790 -> container ascal-web:8000
 ```
 
 ## Compute host
@@ -47,8 +43,8 @@ Nothing entered in the form, no client data, no image and no result is kept, and
 Read it from your own computer through SSH:
 
 ```
-python deploy/submissions.py                    # one line per upload and a count; local copy in ~/.ascal-web/
-python deploy/submissions.py --since 2026-10-20
+python deploy/submissions.py --host HOST                     # one line per upload and a count; local copy in ~/.ascal-web/
+python deploy/submissions.py --host HOST --since 2026-10-20
 ```
 
 ## Tunnel

@@ -2,8 +2,7 @@
 
     python ts/parity/bench_cases.py "$ASCAL_BENCH_DIR" > ts/parity/cases/bench.local.json
 
-The manifest was not available when this script was written (it lives on Xuan's laptop), so the column names are
-matched loosely: id/name/system, file/path/image, lat/latitude, lon/longitude, elev/elevation/alt_m, utc/time_utc/
+Column names are matched loosely: id/name/system, file/path/image, lat/latitude, lon/longitude, elev/elevation/alt_m, utc/time_utc/
 datetime_utc (start of exposure, UTC), exposure/exposure_s/exptime, tz (optional). Files are looked up as given, then
 in calibrable/ and unsuitable/ (also with ':' replaced by '_', as FAT copies write them). Unknown layouts fail loudly: adapt ALIASES instead of guessing.
 """

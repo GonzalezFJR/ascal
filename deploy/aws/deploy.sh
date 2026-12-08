@@ -29,7 +29,7 @@ infra() {
   zid="$(zone_id)"
   echo "== certificate ($DOMAIN, zone $zid, us-east-1)"
   aws cloudformation deploy --region us-east-1 --stack-name "$CERT_STACK" --template-file "$HERE/certificate-stack.yaml" \
-    --parameter-overrides DomainName="$DOMAIN" HostedZoneId="$zid" --no-fail-on-empty-changeset
+    --parameter-overrides DomainName="$DOMAIN" HostedZoneId="$zid" --tags proyecto=ascal --no-fail-on-empty-changeset
   cert="$(output us-east-1 "$CERT_STACK" CertificateArn)"
   echo "== site stack ($REGION)"
   tpl="$(mktemp --suffix .yaml)"
@@ -43,7 +43,7 @@ open(out, "w").write(tpl.replace("#LAMBDA_SOURCE#", indented))
 EOF
   aws cloudformation deploy --region "$REGION" --stack-name "$SITE_STACK" --template-file "$tpl" \
     --parameter-overrides DomainName="$DOMAIN" HostedZoneId="$zid" CertificateArn="$cert" \
-    --capabilities CAPABILITY_IAM --no-fail-on-empty-changeset
+    --capabilities CAPABILITY_IAM --tags proyecto=ascal --no-fail-on-empty-changeset
   rm -f "$tpl"
 }
 

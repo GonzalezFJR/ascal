@@ -1,6 +1,6 @@
 """Usage record of the public web app (ASCAL_WEB_LOG): how many uploads there were and whether they worked.
 
-    python deploy/submissions.py [--host minibox] [--since 2026-10-20]
+    python deploy/submissions.py --host HOST [--since 2026-10-20]
 
 The record only holds, per upload, the time, the job id and the outcome (calibrated, or failed with the kind of
 failure: calibration, input or internal), plus the HTTP status of submissions rejected before running. It is not
@@ -19,10 +19,12 @@ LOCAL = Path.home() / ".ascal-web" / "submissions.jsonl"
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--host", default="minibox", help="SSH host that runs the container (default: minibox)")
+    ap.add_argument("--host", help="SSH host that runs the container (required unless --offline)")
     ap.add_argument("--since", default="", help="only events from this UTC date or time on, e.g. 2026-10-20")
     ap.add_argument("--offline", action="store_true", help="use the local copy only")
     a = ap.parse_args()
+    if not a.offline and not a.host:
+        ap.error("--host is required unless --offline")
     if not a.offline:
         cmd = ["ssh", a.host, "docker exec ascal-web sh -c 'cat /log/submissions.jsonl 2>/dev/null || true'"]
         text = subprocess.run(cmd, check=True, capture_output=True, text=True, timeout=60).stdout
