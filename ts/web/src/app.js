@@ -90,7 +90,10 @@ const CONFIG = { version: VERSION, max_mb: 2000, max_time: 180, default_time: 40
 
   /** Queue of frames. item: {id, kind: "file"|"group", name, file, size, meta, params, src, state, out, outs, err,
    *  log, t0, example, members, show}. params: {utc, lat, lon, elev, exposure}; src: {time, site} sources. */
-  const Q = { items: [], seq: 0, running: null, cancel: null, editing: null, site: null, shown: null, auto: true };
+  // ?confirm in the URL: never start from the file's metadata alone (every frame goes through the form; used by
+  // bench/smoke.ts to calibrate with the reference time and site)
+  const Q = { items: [], seq: 0, running: null, cancel: null, editing: null, site: null, shown: null, auto: true,
+              confirm: /[?&]confirm\b/.test(location.search) };
   const status = (msg, err) => { const el = $("status"); el.textContent = msg || ""; el.className = "status" + (err ? " error" : ""); };
 
   // ---------------------------------------------------------------- routes and language
@@ -175,7 +178,7 @@ const CONFIG = { version: VERSION, max_mb: 2000, max_time: 180, default_time: 40
       if (meta.exposure_s) it.params.exposure = meta.exposure_s;
       if (meta.location) Object.assign(it.params, { lat: meta.location.lat, lon: meta.location.lon, elev: meta.location.elev ?? 0 }), (it.src.site = SRC(meta.location.source));
       else if (Q.site) Object.assign(it.params, Q.site), (it.src.site = "user");
-      it.state = complete(it) ? "queued" : "needs";
+      it.state = complete(it) && !Q.confirm ? "queued" : "needs";
       renderQueue();
     }
     Q.auto = true;

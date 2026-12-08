@@ -105,32 +105,30 @@ for (const c of cases) {
   const page = await browser.newPage({ viewport: { width: 1300, height: 900 } });
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(e.message));
-  await page.goto(`http://localhost:${port}${PREFIX}`);
+  await page.goto(`http://localhost:${port}${PREFIX}?confirm#/app`);
   await page.setInputFiles("#file", c.path);
-  await page.waitForFunction(() => !/Reading/.test(document.getElementById("time-hint")?.textContent ?? ""));
+  // ?confirm: the form opens prefilled with what the file holds; use the reference time and site
+  await page.waitForSelector("#needs:not([hidden])", { timeout: 60_000 });
+  await page.click("details.advanced summary");
+  await page.fill("#max-time", "180");
   if (c.utc) await page.fill("#utc", c.utc.replace("T", " "));
+  await page.selectOption("#tz", "0");
   await page.fill("#lat", String(c.lat));
   await page.fill("#lon", String(c.lon));
   await page.fill("#elev", String(c.elev ?? 0));
   if (c.exposure !== undefined && c.exposure !== null) await page.fill("#exposure", String(c.exposure));
-  await page.click("details.advanced summary");
-  await page.fill("#max-time", "180");
   const t0 = performance.now();
   await page.click("#submit");
   await page.waitForFunction(
     () =>
-      !document.getElementById("results")?.hidden ||
-      !!document.querySelector(".error-box") ||
-      !!document.querySelector(".status.error"),
+      !!document.querySelector(".qi.st-done #result-sub, .qi.st-failed") ||
+      (!!document.querySelector(".qi.st-done") && !document.getElementById("results")?.hidden),
     undefined,
     { timeout: 600_000 },
   );
   const s = (performance.now() - t0) / 1000;
   const sub = (await page.textContent("#result-sub")) ?? "";
-  const err =
-    (await page.$(".error-box")) || (await page.$(".status.error"))
-      ? ((await page.textContent(".error-box").catch(() => null)) ?? (await page.textContent(".status.error")))
-      : null;
+  const err = (await page.$(".qi .error-box")) ? await page.textContent(".qi .error-box") : null;
   let ok: boolean;
   let msg: string;
   if (py.outcome === "calibrated") {
