@@ -65,6 +65,8 @@ are refused with an error. Checked:
   so are DATE-OBS and the exposure;
 - the two FITS frames of the test set (MMTO colour cube, ALPACA 77 Mpx uint16) compressed with RICE_1: same plane
   and header time as the original file;
+- in Chrome (`bench/smoke.ts --file ID=PATH`), both `.fz` copies calibrate with Python's result (MMTO 745 pairs,
+  ALPACA 453 pairs, same medians), ALPACA in 23.6 s;
 - the web app's memory estimate reads ZNAXISn for `.fz`.
 
 ### Camera raw formats

@@ -2,7 +2,10 @@
  * Browser smoke test of the static web app (PLAN Phase 8): serves web/dist under a sub-path, uploads frames through
  * the form in headless Chrome (system browser, playwright-core) and checks the result against Python's.
  *
- *   npm run web:build && node bench/smoke.ts [--browser chrome|firefox] [--bench] [--only ID,ID]
+ *   npm run web:build && node bench/smoke.ts [--browser chrome|firefox] [--bench] [--only ID,ID] [--file ID=PATH]
+ *
+ * --file uploads another file for a case (for example a .fz copy of a FITS frame) and expects the same result: use it
+ * only for files that decode to the same plane.
  *
  * Cases: the 3 committed examples (parity/cases/examples.json) and, with --bench, the test set
  * ($ASCAL_BENCH_DIR, parity/cases/bench.local.json). Expected values come from the reference dumps.
@@ -29,6 +32,7 @@ const { values } = parseArgs({
     browser: { type: "string", default: "chrome" },
     bench: { type: "boolean", default: false },
     only: { type: "string", default: "" },
+    file: { type: "string", multiple: true, default: [] },
   },
 });
 
@@ -80,6 +84,12 @@ if (values.bench) {
   const bench = JSON.parse(readFileSync(join(TS, "parity", "cases", "bench.local.json"), "utf8")) as Case[];
   for (const c of bench)
     cases.push({ ...c, path: join(dir, c.file), golden: join(TS, "parity", "golden-local", c.id) });
+}
+for (const spec of values.file) {
+  const [id, path] = [spec.slice(0, spec.indexOf("=")), spec.slice(spec.indexOf("=") + 1)];
+  const c = cases.find((x) => x.id === id);
+  if (!c || !path) throw new Error(`--file ${spec}: no case ${id}`);
+  c.path = resolve(path);
 }
 const only = new Set(values.only.split(",").filter(Boolean));
 
