@@ -26,13 +26,8 @@ export const I18N = {
     "landing.kicker": "ASCAL",
     "landing.title": "Astrometric calibration of all-sky frames",
     "landing.lead":
-      "Give ASCAL one night image of a fisheye all-sky camera. It finds the stars, identifies them without any prior calibration, mask or manual step, and fits the mapping between every pixel and the sky: optical centre, focal length, lens distortion and tilt of the camera.",
+      "One night frame is enough to calibrate a fisheye all-sky camera: ASCAL finds and identifies the stars on its own and fits the optical centre, focal length, lens distortion and tilt. Everything runs in your browser, so your images are never uploaded and your data stay private.",
     "landing.enter": "Enter",
-    "landing.f1":
-      "<b>One frame is enough.</b> The site and the time of the exposure are all it needs, and it reads them from the file when they are there.",
-    "landing.f2": "<b>In your browser.</b> The calibration runs on your computer: your images are never uploaded.",
-    "landing.f3":
-      "<b>Ready to use.</b> Download the fitted parameters as JSON and apply them to every frame with the open-source Python package.",
     "landing.paper": "Reference paper",
     "landing.read": "Read the paper",
 
@@ -349,13 +344,8 @@ in your work, please cite the paper.</p>`,
     "landing.kicker": "ASCAL",
     "landing.title": "Calibración astrométrica de frames all-sky",
     "landing.lead":
-      "Dale a ASCAL una imagen nocturna de una cámara all-sky de ojo de pez. Encuentra las estrellas, las identifica sin calibración previa, máscara ni pasos manuales, y ajusta la correspondencia entre cada píxel y el cielo: centro óptico, focal, distorsión de la lente e inclinación de la cámara.",
+      "Basta un frame nocturno para calibrar una cámara all-sky de ojo de pez: ASCAL encuentra e identifica las estrellas por sí solo y ajusta el centro óptico, la focal, la distorsión de la lente y la inclinación. Todo se ejecuta en tu navegador: tus imágenes no se suben y tus datos son privados.",
     "landing.enter": "Entrar",
-    "landing.f1":
-      "<b>Basta un frame.</b> Solo necesita el lugar y la hora de la exposición, y los lee del fichero cuando están.",
-    "landing.f2": "<b>En tu navegador.</b> La calibración se hace en tu ordenador: tus imágenes nunca se suben.",
-    "landing.f3":
-      "<b>Lista para usar.</b> Descarga los parámetros ajustados en JSON y aplícalos a cada frame con el paquete de Python de código abierto.",
     "landing.paper": "Artículo de referencia",
     "landing.read": "Leer el artículo",
 

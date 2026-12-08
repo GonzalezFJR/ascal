@@ -243,23 +243,17 @@ a.brand:hover { text-decoration: none; opacity: 0.9; }
 @media (max-width: 760px) { .top { flex-wrap: wrap; } .top nav { order: 3; width: 100%; gap: 0.9rem; font-size: 0.85rem; } }
 
 .page { max-width: 1680px; margin: 0 auto; }
-.landing { max-width: 1100px; padding: clamp(24px, 6vw, 72px) clamp(16px, 3vw, 32px) 2rem; }
-.hero { text-align: center; max-width: 820px; margin: 0 auto; }
+.landing { max-width: 1240px; padding: clamp(24px, 6vw, 72px) clamp(16px, 3vw, 32px) 2rem; }
+.hero { text-align: center; max-width: 1180px; margin: 0 auto 3rem; }
 .hero-logo { width: clamp(84px, 12vw, 120px); height: auto; }
 .kicker { margin: 0.6rem 0 0; letter-spacing: 0.32em; font-weight: 700; color: var(--accent); font-size: 0.95rem; }
 .hero h1 { font-size: clamp(1.7rem, 4.2vw, 2.9rem); line-height: 1.15; margin: 0.4rem 0 1rem; }
-.hero .lead { font-size: clamp(1rem, 1.6vw, 1.15rem); color: #c9ccd3; margin: 0 auto 1.6rem; }
+.hero .lead { font-size: clamp(1rem, 1.6vw, 1.2rem); color: #c9ccd3; max-width: 900px; margin: 0 auto 1.6rem; }
 .enter { display: inline-block; background: var(--accent); color: #1a1205; font-weight: 700; font-size: 1.1rem;
   padding: 0.8rem 2.6rem; border-radius: 999px; text-decoration: none; transition: filter 0.15s, transform 0.15s; }
 .enter:hover { filter: brightness(1.08); transform: translateY(-1px); text-decoration: none; }
-.features { display: grid; grid-template-columns: repeat(3, 1fr); gap: 1rem; margin: 2.6rem 0 2rem; }
-@media (max-width: 800px) { .features { grid-template-columns: 1fr; } }
-.features p { margin: 0; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 1rem 1.1rem; color: #c9ccd3; font-size: 0.92rem; }
-.features b { color: var(--text); display: block; margin-bottom: 0.25rem; }
-.landing-fig { margin: 0 auto 2rem; max-width: 760px; }
-.landing-fig img { width: 100%; border-radius: var(--radius); border: 1px solid var(--border); display: block; }
 .paper-card { background: var(--surface); border: 1px solid var(--border); border-left: 3px solid var(--accent); border-radius: var(--radius);
-  padding: 1.1rem 1.3rem; max-width: 820px; margin: 0 auto; }
+  padding: 1.1rem 1.3rem; max-width: 900px; margin: 0 auto; }
 .paper-card h2 { margin: 0 0 0.4rem; font-size: 0.8rem; letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted); }
 .paper-card .cite { margin: 0 0 0.6rem; }
 .cite-links { margin: 0; display: flex; gap: 1.2rem; }
