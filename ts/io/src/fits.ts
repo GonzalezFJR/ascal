@@ -1,9 +1,12 @@
 /**
  * FITS reading as ascal.detect.read_image and fits_time do it through astropy 8.0: the first HDU with data, BZERO /
  * BSCALE / BLANK scaling in astropy's dtypes (float32 for BITPIX 8/16, float64 for 32/64, pseudo-unsigned integers
- * kept as integers), cast to float32, colour cubes averaged, NaN -> 0, rows as stored. Gzipped files are inflated.
+ * kept as integers), cast to float32, colour cubes averaged, NaN -> 0, rows as stored. Gzipped files are inflated;
+ * tile-compressed images (`.fz`) are decompressed by fitsz.ts (Python's read_image does not accept the extension: this
+ * is what it would return through astropy if it did).
  */
 import { fromIsoformat, type Instant } from "@ascal/core/time";
+import { decompressImage, isTileCompressed } from "./fitsz.ts";
 import type { FitsTime } from "./time.ts";
 
 const BLOCK = 2880;
@@ -104,10 +107,6 @@ function scaledData(bytes: Uint8Array, h: FitsHdu): Float32Array {
   if (h.isTable) throw new Error("FITS: the first HDU with data is a table");
   const n = h.shape.reduce((a, b) => a * b, 1);
   const v = new DataView(bytes.buffer, bytes.byteOffset + h.dataOffset);
-  const bz = Number(h.header.get("BZERO") ?? 0);
-  const bs = Number(h.header.get("BSCALE") ?? 1);
-  const blankRaw = h.header.get("BLANK");
-  const blank = typeof blankRaw === "number" && Number.isInteger(blankRaw) ? blankRaw : null;
   const bp = h.bitpix;
   const raw = (i: number): number => {
     switch (bp) {
@@ -127,6 +126,15 @@ function scaledData(bytes: Uint8Array, h: FitsHdu): Float32Array {
         throw new Error(`FITS: BITPIX ${bp}`);
     }
   };
+  return scale(raw, n, bp, h.header);
+}
+
+/** astropy's _scale_data on raw values of type `bp`, then the cast to float32. */
+function scale(raw: (i: number) => number, n: number, bp: number, header: Map<string, CardValue>): Float32Array {
+  const bz = Number(header.get("BZERO") ?? 0);
+  const bs = Number(header.get("BSCALE") ?? 1);
+  const blankRaw = header.get("BLANK");
+  const blank = typeof blankRaw === "number" && Number.isInteger(blankRaw) ? blankRaw : null;
   const out = new Float32Array(n);
   if (bz === 0 && bs === 1 && (blank === null || bp < 0)) {
     for (let i = 0; i < n; i++) out[i] = raw(i);
@@ -164,8 +172,16 @@ export interface FitsImage {
 export async function readFits(input: Uint8Array): Promise<FitsImage> {
   const bytes = await gunzipIfNeeded(input);
   const h = firstDataHdu(parseHdus(bytes));
-  let data = scaledData(bytes, h);
-  let shape = h.shape;
+  let data: Float32Array;
+  let shape: number[];
+  if (isTileCompressed(h.header)) {
+    const t = await decompressImage(bytes, h);
+    data = scale((i) => t.data[i], t.data.length, t.bitpix, h.header);
+    shape = t.shape;
+  } else {
+    data = scaledData(bytes, h);
+    shape = h.shape;
+  }
   if (shape.length === 3) {
     // data.mean(axis=0) if shape[0] in (3, 4) else data.mean(axis=-1): float32 sums, divided in float64
     const [a, b, c] = shape;

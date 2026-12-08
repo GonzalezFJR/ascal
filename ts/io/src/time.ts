@@ -10,8 +10,28 @@ import { addSeconds, type Fields, fields, fromFields, type Instant } from "@asca
 import { readExif } from "./exif.ts";
 
 export const FILENAME_TIME = /(\d{4})[-_](\d{2})[-_](\d{2})[-_T](\d{2})[-_](\d{2})[-_](\d{2})/;
-export const FITS_EXT = [".fits", ".fit", ".fts", ".fits.gz", ".fit.gz", ".fts.gz"];
-export const RAW_EXT = [".nef", ".cr2", ".cr3", ".arw", ".dng", ".raf", ".orf", ".rw2", ".pef", ".srw"];
+// Python's list plus tile-compressed ".fz" (fits.ts; Python's read_image does not accept it)
+export const FITS_EXT = [".fits", ".fit", ".fts", ".fits.gz", ".fit.gz", ".fts.gz", ".fz"];
+// Python's list plus older formats checked against rawpy on raw.pixls.us samples (parity/raw_samples.py): Nikon
+// Coolpix NRW, Canon CRW, Sigma X3F, Minolta MRW, Sony SR2, Kodak DCR (Python's read_image does not accept them)
+export const RAW_EXT = [
+  ".nef",
+  ".cr2",
+  ".cr3",
+  ".arw",
+  ".dng",
+  ".raf",
+  ".orf",
+  ".rw2",
+  ".pef",
+  ".srw",
+  ".nrw",
+  ".crw",
+  ".x3f",
+  ".mrw",
+  ".sr2",
+  ".dcr",
+];
 
 export type Kind = "fits" | "raw" | "image";
 

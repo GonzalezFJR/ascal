@@ -92,7 +92,7 @@ const CONFIG = { version: VERSION, max_mb: 2000, max_time: 180, default_time: 40
     S.cfg = { ...CONFIG, examples: [] };
     $("version").textContent = "v" + S.cfg.version;
     $("max-time").max = S.cfg.max_time;
-    $("formats").textContent = "JPEG, PNG, TIFF, FITS, camera raw · processed in this browser";
+    $("formats").textContent = "JPEG, PNG, TIFF, FITS (also .fz), camera raw · processed in this browser";
     $("elev").min = S.cfg.elev_range[0]; $("elev").max = S.cfg.elev_range[1];
     try { S.cfg.examples = await (await fetch("examples/examples.json")).json(); } catch (_) { /* no examples deployed */ }
     buildExamples(S.cfg.examples || []);

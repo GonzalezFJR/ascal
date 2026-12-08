@@ -18,9 +18,15 @@ const sha = (a: Float32Array) =>
     .update(new Uint8Array(a.buffer, a.byteOffset, a.byteLength))
     .digest("hex");
 
-for (const group of ["png", "tiff", "jpeg", "fits", "raw"] as const) {
+for (const group of ["png", "tiff", "jpeg", "fits", "fitsz", "raw"] as const) {
   describe(`read_image: ${group}`, () => {
     for (const c of io[group]) {
+      if (c.error) {
+        it(`${c.file}: refused (${c.error})`, async () => {
+          await expect(decodeImage(c.file, read(c.file))).rejects.toThrow(c.error);
+        });
+        continue;
+      }
       it(`${c.file}: luminance plane bit-identical`, async () => {
         const img = await decodeImage(c.file, read(c.file));
         expect([img.height, img.width]).toEqual(c.expected.shape);
@@ -36,7 +42,7 @@ for (const group of ["png", "tiff", "jpeg", "fits", "raw"] as const) {
 }
 
 describe("fits_time", () => {
-  for (const c of io.fits) {
+  for (const c of [...io.fits, ...io.fitsz.filter((x: any) => !x.error)]) {
     it(`${c.file}: DATE-OBS and exposure`, async () => {
       const f = await readFits(read(c.file));
       if (c.time === null) expect(f.time.datetime).toBeUndefined();

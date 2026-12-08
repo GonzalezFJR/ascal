@@ -78,7 +78,9 @@ export function headerPixels(bytes: Uint8Array): number | null {
   }
   const head = new TextDecoder("latin1").decode(bytes.subarray(0, 2880 * 4));
   if (head.startsWith("SIMPLE")) {
-    const n = (k: string) => Number(new RegExp(`${k}\\s*=\\s*(\\d+)`).exec(head)?.[1] ?? 0);
+    // tile-compressed (.fz): the image axes are ZNAXISn; NAXISn describe the table
+    const z = head.includes("ZIMAGE  =") ? "Z" : "";
+    const n = (k: string) => Number(new RegExp(`(?<![A-Z])${z}${k}\\s*=\\s*(\\d+)`).exec(head)?.[1] ?? 0);
     return n("NAXIS1") * n("NAXIS2") || null;
   }
   return null;

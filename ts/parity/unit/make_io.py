@@ -252,6 +252,80 @@ def write_dng(path, cfa, *, pattern=(0, 1, 1, 2), bits=16, black=0, white=65535,
         fh.write(out)
 
 
+def fitsz_cases(rng):
+    """Tile-compressed FITS (.fz). Python's read_image does not accept the extension: the expected plane is what it
+    returns when the extension is added to FITS_EXT (monkeypatched here, ascal is not changed), i.e. astropy's
+    CompImageHDU data through the same scaling, cube and NaN steps."""
+    import ascal.detect as det
+    out = []
+    saved = det.FITS_EXT
+    det.FITS_EXT = saved + (".fz",)
+    try:
+        def add(name, data, header=None, error=None, **kw):
+            p = FILES / name
+            bio = io.BytesIO()
+            fits.HDUList([fits.PrimaryHDU(), fits.CompImageHDU(data, header=header, **kw)]).writeto(bio)
+            p.write_bytes(bio.getvalue())
+            rec = {"file": name}
+            if error:
+                rec["error"] = error
+            else:
+                rec["expected"] = plane(p)
+                t, e = det.fits_time(p)
+                rec.update(time=t.isoformat() if t else None, tz=bool(t and t.tzinfo), exposure=e)
+            out.append(rec)
+
+        h, w = 40, 70
+        ints = lambda dtype, lo, hi, shape=(h, w): rng.integers(lo, hi, shape, endpoint=True).astype(dtype)
+        sky = rng.normal(1000, 30, (h, w))
+        sky[5:8, 10:13] += 20000  # a bright star
+        hdr = fits.Header()
+        hdr["DATE-OBS"] = "2025-02-03T04:05:06.5"
+        hdr["EXPTIME"] = 15.0
+        add("rice_i16.fz", ints(np.int16, -3000, 30000), header=hdr, compression_type="RICE_1")
+        add("rice_u16_tiles.fz", ints(np.uint16, 0, 65535), compression_type="RICE_1", tile_shape=(16, 16))
+        add("rice_u8.fz", ints(np.uint8, 0, 255), compression_type="RICE_1", tile_shape=(10, 32))
+        add("rice_i32.fz", ints(np.int32, -2**31 + 1, 2**31 - 1), compression_type="RICE_1")
+        add("rice_smooth_i16.fz", (sky - 900).astype(np.int16), compression_type="RICE_1")
+        add("gzip1_i32.fz", ints(np.int32, -10**6, 10**6), compression_type="GZIP_1", tile_shape=(7, 70))
+        add("gzip2_i16.fz", ints(np.int16, -100, 100), compression_type="GZIP_2")
+        add("gzip1_u8.fz", ints(np.uint8, 0, 255), compression_type="GZIP_1")
+        add("nocomp_i16.fz", ints(np.int16, 0, 4000), compression_type="NOCOMPRESS")
+        f = sky.astype(np.float32)
+        fn = f.copy()
+        fn[3, 4] = np.nan
+        fn[20, 30:35] = np.nan
+        add("rice_f32_dither1.fz", fn, compression_type="RICE_1", quantize_method=1)
+        add("rice_f32_seed.fz", f, compression_type="RICE_1", quantize_method=1, dither_seed=9876, tile_shape=(8, 24))
+        fz = f.copy()
+        fz.ravel()[::7] = 0.0  # exact zeros inside quantized tiles (ZERO_VALUE)
+        add("gzip2_f32_dither2.fz", fz, compression_type="GZIP_2", quantize_method=2)
+        add("rice_f32_nodither.fz", f, compression_type="RICE_1", quantize_method=-1, quantize_level=4)
+        add("gzip1_f32_lossless.fz", fn, compression_type="GZIP_1", quantize_level=0)
+        add("gzip2_f32_lossless.fz", f, compression_type="GZIP_2", quantize_level=0)
+        add("rice_f64.fz", sky, compression_type="RICE_1", quantize_method=1)
+        flat = f.copy()
+        flat[:10, :] = 7.0  # tiles that cannot be quantized: stored losslessly in GZIP_COMPRESSED_DATA
+        add("rice_f32_flat.fz", flat, compression_type="RICE_1", tile_shape=(10, 70))
+        s16 = ints(np.int16, 0, 3000)
+        s16[0, :5] = 7
+        sh = fits.Header()
+        sh["BSCALE"] = 0.37
+        sh["BZERO"] = -12.5
+        sh["BLANK"] = 7
+        hdu = fits.CompImageHDU(s16, header=sh, compression_type="RICE_1", do_not_scale_image_data=True)
+        bio = io.BytesIO()
+        fits.HDUList([fits.PrimaryHDU(), hdu]).writeto(bio)
+        (FILES / "rice_scaled16.fz").write_bytes(bio.getvalue())
+        out.append({"file": "rice_scaled16.fz", "expected": plane(FILES / "rice_scaled16.fz"), "time": None, "tz": False,
+                    "exposure": None})
+        add("rice_cube3.fz", rng.normal(100, 9, (3, h, w)).astype(np.float32), compression_type="RICE_1")
+        add("hcompress.fz", ints(np.int16, 0, 3000), compression_type="HCOMPRESS_1", error="HCOMPRESS_1")
+    finally:
+        det.FITS_EXT = saved
+    return out
+
+
 def raw_cases(rng):
     """Synthetic uncompressed CFA DNGs read through rawpy (LibRaw). Real camera frames are tested from ASCAL_BENCH_DIR."""
     out = []
@@ -345,6 +419,7 @@ if __name__ == "__main__":
     rng = np.random.default_rng(97)
     obj = {"png": png_cases(rng), "tiff": tiff_cases(rng), "jpeg": jpeg_cases(rng), "fits": fits_cases(rng),
            "raw": raw_cases(rng), "exif": exif_cases()}
+    obj["fitsz"] = fitsz_cases(np.random.default_rng(98))
     obj["time"] = time_cases()
     OUT.mkdir(parents=True, exist_ok=True)
     with open(OUT / "io.json.gz", "wb") as fh, gzip.GzipFile(filename="", mode="wb", fileobj=fh, mtime=0) as gz:
