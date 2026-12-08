@@ -12,7 +12,8 @@
 import { VERSION } from "@ascal/core";
 import { readMeta } from "@ascal/io";
 import { PAPER, initialLang, lang, setLang, t } from "./i18n.js";
-import { estimateBytes, startJob, startJointJob, svgToPng } from "./local.ts";
+import { estimateBytes, headerPixels, startJob, startJointJob, svgToPng } from "./local.ts";
+import { formatOf, reportUsage } from "./usage.ts";
 
 const CONFIG = { version: VERSION, max_mb: 2000, max_time: 180, default_time: 40, elev_range: [-450, 6000], fwhm_range: [1.5, 15] };
 
@@ -277,6 +278,29 @@ const CONFIG = { version: VERSION, max_mb: 2000, max_time: 180, default_time: 40
     return true;
   }
 
+  // anonymous usage record of a finished job (usage.ts; nothing is sent from builds without an endpoint)
+  function usage(it, outcome, extra = {}) {
+    const files = it.kind === "group" ? it.members : [it];
+    const fmts = [...new Set(files.map((m) => formatOf(m.name || "")))];
+    const r2 = (v) => (Number.isFinite(+v) && v !== null ? Math.round(+v * 1000) / 1000 : null);
+    let res = {};
+    if (outcome === "success" && it.kind !== "group" && it.out) {
+      const R = it.out.result, s = R.summary || {}, f = R.frame || {}, tm = R.timings || {};
+      res = { mpx: r2((f.width * f.height) / 1e6), n_detections: f.n_detections ?? null, n_pairs: s.n_pairs ?? null,
+              median_px: r2(s.median_px), rms_px: r2(s.rms_px), within_1px: r2(s.within_1px),
+              detection_s: r2(tm.detection_s), calibration_s: r2(tm.calibration_s), total_s: r2(tm.total_s) };
+    } else if (outcome === "success" && it.outs && it.outs.length) {
+      const R0 = it.outs[0].result, tm = R0.timings || {}, f = R0.frame || {};
+      const meds = it.outs.map((o) => o.result.summary?.median_px).filter(Number.isFinite).sort((a, b) => a - b);
+      res = { mpx: r2((f.width * f.height) / 1e6), n_pairs: R0.joint?.n_pairs ?? null,
+              median_px: meds.length ? r2(meds[Math.floor(meds.length / 2)]) : null,
+              detection_s: r2(tm.detection_s), calibration_s: r2(tm.calibration_s), total_s: r2(tm.total_s) };
+    } else if (it.mpx) res = { mpx: r2(it.mpx) };
+    reportUsage({ mode: it.kind === "group" ? "joint" : "single", outcome, example: !!it.example, n_frames: files.length,
+                  format: fmts.length === 1 ? fmts[0] : "mixed", wall_s: it.t0 ? r2((performance.now() - it.t0) / 1000) : null,
+                  ...res, ...extra }, VERSION);
+  }
+
   function schedule() {
     if (Q.running) return;
     const it = Q.items.find((x) => x.state === "queued");
@@ -287,7 +311,11 @@ const CONFIG = { version: VERSION, max_mb: 2000, max_time: 180, default_time: 40
     Q.running = it; it.err = null; it.log = []; it.t0 = performance.now(); it.state = "running";
     renderQueue();
     const finish = () => { Q.running = null; Q.cancel = null; renderQueue(); schedule(); };
-    const fail = (kind, message) => { it.state = kind === "cancelled" ? "cancelled" : "failed"; if (kind !== "cancelled") it.err = { kind, message }; finish(); };
+    const fail = (kind, message) => {
+      it.state = kind === "cancelled" ? "cancelled" : "failed"; if (kind !== "cancelled") it.err = { kind, message };
+      usage(it, kind === "cancelled" ? "cancelled" : "error", kind === "cancelled" ? {} : { error_kind: kind });
+      finish();
+    };
     try {
       const o = options();
       const files = it.kind === "group" ? it.members.map((m) => m.file) : [it.file];
@@ -297,16 +325,17 @@ const CONFIG = { version: VERSION, max_mb: 2000, max_time: 180, default_time: 40
       if (it.kind === "group") {
         const items = [];
         for (const m of it.members) items.push({ name: m.name, bytes: new Uint8Array(await m.file.arrayBuffer()), params: jobParams(m, o) });
-        Q.cancel = startJointJob(items, { log, done: (outs) => { it.outs = outs; it.state = "done"; finish(); autoShow(it); }, error: fail });
+        Q.cancel = startJointJob(items, { log, done: (outs) => { it.outs = outs; it.state = "done"; usage(it, "success"); finish(); autoShow(it); }, error: fail });
       } else {
         const bytes = new Uint8Array(await it.file.arrayBuffer());
-        Q.cancel = startJob(it.name, bytes, jobParams(it, o), { log, done: (out) => { it.out = out; it.state = "done"; finish(); autoShow(it); }, error: fail });
+        try { const px = headerPixels(bytes); it.mpx = px ? px / 1e6 : null; } catch (_) { it.mpx = null; }
+        Q.cancel = startJob(it.name, bytes, jobParams(it, o), { log, done: (out) => { it.out = out; it.state = "done"; usage(it, "success"); finish(); autoShow(it); }, error: fail });
       }
     } catch (e) { fail("input", e.message); }
   }
 
   function cancelItem(it) {
-    if (Q.running === it && Q.cancel) { Q.cancel(); Q.running = null; Q.cancel = null; it.state = "cancelled"; renderQueue(); schedule(); }
+    if (Q.running === it && Q.cancel) { Q.cancel(); Q.running = null; Q.cancel = null; it.state = "cancelled"; usage(it, "cancelled"); renderQueue(); schedule(); }
     else if (it.state === "queued") { it.state = "cancelled"; renderQueue(); }
   }
 

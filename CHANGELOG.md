@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- **Browser web app online** at https://ascal.allandestars.com: the static build of the TypeScript port served by
+  CloudFront from S3 (`deploy/aws/`). The calibration runs in the visitor's browser. A small anonymous usage record
+  (outcome, errors, timings, image size; no image, file name, coordinates or IP) goes to DynamoDB through a Lambda
+  function. https://lumaria.allandestars.com/ascal/ redirects there; the Python service stays as a fallback.
+
 ## 1.0.0 (October 2026)
 
 - **Web app** rewritten (`ascal web`, online at https://lumaria.allandestars.com/ascal/): job queue with one process

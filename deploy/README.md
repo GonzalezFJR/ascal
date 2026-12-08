@@ -1,6 +1,11 @@
-# Public web app
+# Python web service (fallback)
 
-The service at <https://lumaria.allandestars.com/ascal/> is `ascal.web.app` (the same app as `ascal web`) running in
+**Status: fallback.** Since December 2026 the public web app is the static browser build at
+<https://ascal.allandestars.com> (`aws/README.md`), and <https://lumaria.allandestars.com/ascal/> redirects there
+(302 in the EC2 nginx). The Python service described here keeps running so that the switch can be undone by putting
+`nginx-ascal.conf` back; retiring it is Xuan's decision.
+
+The service was `ascal.web.app` (the same app as `ascal web`) running in
 Docker on a machine with enough CPU and memory, reached by the public web server through a reverse SSH tunnel:
 
 ```

@@ -1,8 +1,9 @@
 # Static web app (TypeScript port, no backend)
 
-**Status: prepared, not deployed.** The public service at <https://lumaria.allandestars.com/ascal/> is still the
-Python app of [`../README.md`](../README.md). Switching it to the static build is Xuan's decision:
-until then nothing on the web server, the compute host, the container or the tunnel changes.
+**Status: deployed on AWS, not with nginx.** The static build is live at <https://ascal.allandestars.com>, served by
+CloudFront from S3 ([`../aws/README.md`](../aws/README.md)). This page describes the build and the alternative of
+serving it from the EC2 nginx, which was not used; <https://lumaria.allandestars.com/ascal/> only redirects to the
+new address.
 
 With the static build the calibration runs in the visitor's browser (a module worker with the TypeScript port; the
 image never leaves the computer). The web server only serves files:
@@ -64,8 +65,9 @@ slower non-streaming path, with a warning in the console.
 - No upload limits, queue or jobs per hour: nothing reaches the server.
 - Links to results of the Python service (`api/jobs/<id>/...`) stop working; they already expire after
   `ASCAL_WEB_TTL_H` hours.
-- The usage record (`../README.md`, "Usage record") stops: the server never sees a job. Whether to replace it (for
-  example with a request that carries only the outcome) is an open decision; nothing of the kind is implemented.
+- The usage record of the Python service (`../README.md`, "Usage record") stops: the server never sees a job. The
+  AWS deployment replaces it with an anonymous record sent by the page (`../aws/README.md`); a build without
+  `ASCAL_USAGE_ENDPOINT` sends nothing.
 
 ## Switching and rolling back (only with Xuan's go-ahead)
 

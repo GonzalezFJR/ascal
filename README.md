@@ -233,7 +233,8 @@ python notebooks/build_demo.py && jupyter nbconvert --to notebook --execute --in
 
 ## Web app
 
-**Online:** <https://lumaria.allandestars.com/ascal/> (anyone can upload an image).
+**Online:** <https://ascal.allandestars.com> (anyone can calibrate an image; it runs in the browser and the image
+never leaves the computer).
 
 Locally:
 

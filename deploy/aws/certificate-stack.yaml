@@ -1,0 +1,27 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  ascal static web app: TLS certificate for CloudFront (must live in us-east-1), validated through Route 53.
+
+Parameters:
+  DomainName:
+    Type: String
+    Default: ascal.allandestars.com
+  HostedZoneId:
+    Type: AWS::Route53::HostedZone::Id
+    Description: hosted zone of allandestars.com
+
+Resources:
+  Certificate:
+    Type: AWS::CertificateManager::Certificate
+    Properties:
+      DomainName: !Ref DomainName
+      ValidationMethod: DNS
+      DomainValidationOptions:
+        - DomainName: !Ref DomainName
+          HostedZoneId: !Ref HostedZoneId
+      Tags:
+        - { Key: project, Value: ascal }
+
+Outputs:
+  CertificateArn:
+    Value: !Ref Certificate

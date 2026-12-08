@@ -14,8 +14,9 @@ Rules that are easy to break:
   frame (`ts/README.md`) and Xuan's approval.
 - **Do not commit the multi-camera test-set frames or per-star dumps derived from them.** They have no
   redistribution licence. Point to them with `ASCAL_BENCH_DIR`.
-- **Do not touch the public service.** That covers lumaria.allandestars.com/ascal/, the minibox container, the SSH
-  tunnel and the EC2 nginx. Ask Xuan first.
+- **Do not touch the public service.** That covers ascal.allandestars.com (AWS stacks `ascal-web` and
+  `ascal-web-certificate`, `deploy/aws/`), the redirect from lumaria.allandestars.com/ascal/ in the EC2 nginx and the
+  Python fallback (minibox container and SSH tunnel). Ask Xuan before deploying or changing any of them.
 - **Language.** Code, comments, commit messages and docs in English. Talk to Xuan in Spanish.
 
 ## Python package

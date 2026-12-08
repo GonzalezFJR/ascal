@@ -24,6 +24,14 @@ From `ts/`:
 
 ECharts is loaded from the jsDelivr CDN, as in the Python service.
 
+## Usage record
+
+`src/usage.ts` posts one small anonymous JSON record per finished, failed or cancelled job (mode, outcome, error
+kind, number of frames, format, Mpx, detections, pairs, median and RMS residual, timings, browser family, mobile,
+CPU cores; never the image, the file name, coordinates or the time zone). It is sent only when the build defines an
+endpoint: `ASCAL_USAGE_ENDPOINT=api/usage npm run web:build` (relative to the page). By default the endpoint is
+empty and nothing is sent. The receiving side and the full field list are in `deploy/aws/README.md`.
+
 ## Page
 
 Three views selected by the URL hash, in English (default) or Spanish (selector in the top bar, remembered in
