@@ -7,7 +7,7 @@ for files Python reads are listed at the end.
 Chosen by Xuan on 2026-12-08: the statistical quality gate, `.fz` FITS and more camera raw formats. Refraction was
 dropped (Python already applies Saemundsson's refraction with the pressure at the site elevation).
 
-## Statistical quality gate: evaluated, not implemented
+## Statistical quality gate: evaluated, dropped
 
 **Idea.** Replace the fixed parts of the cascade gate (at least 30 pairs in `refine`, a median of 1.2 or 2 px in
 `gate`) by a significance test: how likely the matched pairs are under a wrong pose. For a refined model, count the
@@ -45,9 +45,8 @@ median limit already rejects.
    1, 23 pairs; Manchester at level 0, 26 pairs) are 0.35 px from the current model in median and 2.1 and 5.3 px at
    the edge, far above the 0.15 px of §4.4, with no evidence that they are closer to the truth.
 
-**Status.** Not implemented: on this test set it changes no outcome, and the only frames it changes get a model fitted
-on fewer stars. Still possible as a last resort (accept the most significant candidate only when the cascade would
-otherwise fail, for example at the time limit); waiting for Xuan's decision.
+**Status.** Dropped by Xuan on 2026-12-08: on this test set it changes no outcome, and the only frames it changes
+get a model fitted on fewer stars. The survey script stays as the record of the evaluation.
 
 ## Input extensions (no result changes)
 
