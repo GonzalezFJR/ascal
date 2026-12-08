@@ -1,5 +1,5 @@
 /**
- * Parity report of the TS pipeline against the Python reference dumps (PLAN.md §4).
+ * Parity report of the TS pipeline against the Python reference dumps.
  *
  *   npm run parity -- --stage catalog,model --frame zro_0809
  *   npm run parity:all            # every stage and frame -> parity/report.md

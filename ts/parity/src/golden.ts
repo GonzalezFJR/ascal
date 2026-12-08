@@ -1,5 +1,5 @@
 /**
- * Reading the reference dumps written by make_golden.py (gzipped JSON, PLAN.md §4.1).
+ * Reading the reference dumps written by make_golden.py (gzipped JSON).
  *
  * Conventions of the dumps: non-finite floats are the strings "nan", "inf", "-inf"; arrays above 50 000 elements
  * are descriptors {__array__, shape, dtype, sha256, cache} whose bytes are in the content-addressed cache.

@@ -1,4 +1,4 @@
-"""Expected values of the OpenCV pieces of the detection stage, for the TS unit tests (PLAN.md Phase 5).
+"""Expected values of the OpenCV pieces of the detection stage, for the TS unit tests.
 
     ts/parity/.venv/bin/python ts/parity/unit/make_detect.py
 

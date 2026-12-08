@@ -14,9 +14,9 @@ import { parseIso } from "../src/time.ts";
 import { arr, expected, maxAbsDiff, maxAngDiff, num } from "./expected.ts";
 
 const E = expected("catalog");
-const TOL = 1e-8; // degrees (PLAN §4.2)
+const TOL = 1e-8; // degrees
 
-describe("catalogue and sky positions (PLAN §4.2 row catalog: <= 1e-8 deg)", () => {
+describe("catalogue and sky positions (<= 1e-8 deg)", () => {
   it("loads the 8789 stars of the bundled file", () => {
     const c = loadCatalog();
     expect(c.length).toBe(8789);

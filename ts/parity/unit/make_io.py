@@ -1,4 +1,4 @@
-"""Synthetic input files and what ascal reads from them, for the @ascal/io unit tests (PLAN.md Phase 4).
+"""Synthetic input files and what ascal reads from them, for the @ascal/io unit tests.
 
     ts/parity/.venv/bin/python ts/parity/unit/make_io.py
 

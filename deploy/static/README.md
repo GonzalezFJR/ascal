@@ -1,7 +1,7 @@
 # Static web app (TypeScript port, no backend)
 
 **Status: prepared, not deployed.** The public service at <https://lumaria.allandestars.com/ascal/> is still the
-Python app of [`../README.md`](../README.md). Switching it to the static build is Xuan's decision (PLAN.md, Phase 10):
+Python app of [`../README.md`](../README.md). Switching it to the static build is Xuan's decision:
 until then nothing on the web server, the compute host, the container or the tunnel changes.
 
 With the static build the calibration runs in the visitor's browser (a module worker with the TypeScript port; the

@@ -1,4 +1,4 @@
-"""Reference dumps of the Python pipeline for the TypeScript port (docs/port-ts/PLAN.md §4.1).
+"""Reference dumps of the Python pipeline for the TypeScript port (ts/README.md).
 
     ts/parity/.venv/bin/python ts/parity/make_golden.py --cases ts/parity/cases/examples.json [--only ID,...]
         [--out ts/parity/golden] [--cache ts/parity/cache]
@@ -7,7 +7,7 @@ The pipeline runs exactly as one job of the web app (``ascal.web.worker``): ``lo
 fwhm="auto")``, ``calibrate([frame], site)`` and ``build_result``. Nothing in ``ascal/`` is edited: the stage functions
 are wrapped by monkeypatching, and every call is recorded with its inputs, outputs and the call that contains it.
 
-Outputs, per case, in ``<out>/<id>/`` (see the table of PLAN.md §4.1):
+Outputs, per case, in ``<out>/<id>/``:
 
     input.json  decode.json  time.json  disc.json  fwhm.json  background.json  detections.json  catalog.json
     pose.json  refine.json  cascade.json  result.json  calls.json  (all gzipped: *.json.gz)  log.txt

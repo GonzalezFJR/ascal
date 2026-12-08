@@ -1,5 +1,5 @@
-# Reference environment of the TypeScript port (docs/port-ts/PLAN.md §3).
-# Every golden dump was produced with exactly these versions. Do not change them without a note in STATUS.md.
+# Reference environment of the TypeScript port (ts/README.md).
+# Every golden dump was produced with exactly these versions.
 numpy==2.5.1
 scipy==1.17.1
 astropy==8.0.1

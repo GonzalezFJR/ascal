@@ -1,5 +1,5 @@
 /**
- * Generate core/src/data/*.generated.json from ascal/data/*.json (the single source of truth, PLAN.md §2).
+ * Generate core/src/data/*.generated.json from ascal/data/*.json (the single source of truth).
  *
  * The Hipparcos list becomes columnar (same order, same numbers: JSON.parse gives the same doubles as Python's
  * float parsing). The constellation figures are copied as they are.

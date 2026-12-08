@@ -1,5 +1,5 @@
 /**
- * Survey for the statistical quality gate (Phase 11, IMPROVEMENTS.md): runs the whole cascade of a frame without
+ * Survey for the statistical quality gate (evaluated and dropped): runs the whole cascade of a frame without
  * stopping at the first accepted calibration and records, for every refinement, the numbers a gate could use and
  * the distance of its model to the reference calibration (the one Python accepts, which TS reproduces).
  *

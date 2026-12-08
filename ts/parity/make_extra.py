@@ -1,4 +1,4 @@
-"""Reference for the calibrate paths that the per-frame dumps do not cover (PLAN.md Phase 6): several frames with
+"""Reference for the calibrate paths that the per-frame dumps do not cover: several frames with
 decentering, an initial model (direct and mirrored) and evaluate. Uses the committed examples only.
 
     OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 ts/parity/.venv/bin/python ts/parity/make_extra.py

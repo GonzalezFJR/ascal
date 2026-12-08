@@ -2,7 +2,7 @@
   "name": "ascal-ts",
   "private": true,
   "type": "module",
-  "description": "TypeScript port of ascal (docs/port-ts/PLAN.md)",
+  "description": "TypeScript port of ascal (ts/README.md)",
   "workspaces": [
     "core",
     "io",

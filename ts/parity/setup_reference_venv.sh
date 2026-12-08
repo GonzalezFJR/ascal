@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Create the pinned reference environment of the port (PLAN.md §3) in ts/parity/.venv.
+# Create the pinned reference environment of the port in ts/parity/.venv.
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 PYTHON="${PYTHON:-python3}"

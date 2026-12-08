@@ -1,5 +1,5 @@
 /**
- * Python and numpy behaviours that leak into the results (PLAN.md §5.5), reproduced exactly.
+ * Python and numpy behaviours that leak into the results, reproduced exactly.
  *
  * - `pymod`: Python's and numpy's float `%` (sign of the divisor; fmod plus correction).
  * - `rint`: round half to even (np.rint, Python 3 `round(x)`).

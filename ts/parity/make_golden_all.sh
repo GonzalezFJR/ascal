@@ -4,7 +4,7 @@
 #   ts/parity/make_golden_all.sh            # examples -> ts/parity/golden/ (committed)
 #   ASCAL_BENCH_DIR=... ts/parity/make_golden_all.sh   # + test set -> ts/parity/golden-local/ (never committed)
 #
-# Single-threaded BLAS/OpenMP so that the reference is deterministic (PLAN.md §3).
+# Single-threaded BLAS/OpenMP so that the reference is deterministic.
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 PY="${PY:-$HERE/.venv/bin/python}"

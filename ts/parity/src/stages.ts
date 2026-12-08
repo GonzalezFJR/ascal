@@ -1,5 +1,5 @@
 /**
- * Stage comparators (PLAN.md §4.2). Each one feeds the TS stage with the Python inputs recorded in the dumps and
+ * Stage comparators. Each one feeds the TS stage with the Python inputs recorded in the dumps and
  * compares the outputs against the tolerance of its row.
  */
 
@@ -450,9 +450,9 @@ export const STAGES: Record<string, Stage> = {
   },
 
   /**
-   * Every model.fit call (PLAN §4.2 row fit; Phase 3 exit). Same inputs -> nfev +-1 and predicted positions within
+   * Every model.fit call. Same inputs -> nfev +-1 and predicted positions within
    * max(1e-5 px, 4 x noise), where noise is how much the same fit moves when its input positions change by one ulp
-   * (measured in TS; Python moves by the same amount, see STATUS.md "fit tolerance").
+   * (measured in TS; Python moves by the same amount, see ts/README.md).
    */
   fit(frame) {
     const calls = events(frame, "refine", "fit");

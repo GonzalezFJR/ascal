@@ -1,4 +1,4 @@
-/* ascal web app, static version (TS port, docs/port-ts/PLAN.md Phase 8; page design of 2026-12-08).
+/* ascal web app, static version (TS port, page design of 2026-12-08).
  *
  * Three views selected by the URL hash: landing (#/), calibration (#/app) and About (#/about), in English or Spanish
  * (i18n.js). Frames dropped on the calibration view go to a queue: their time and site are read from the file

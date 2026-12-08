@@ -1,5 +1,5 @@
 /**
- * Phase 6 stage comparators (PLAN §4.2 rows DistMap, raster_pose, quick_pose_fit, associate, refine, gate and the
+ * Stage comparators of the matching and cascade (DistMap, raster_pose, quick_pose_fit, associate, refine, gate and the
  * cascade; §4.3 end to end). Frames are rebuilt from the dumps: the detections of a frame summary are found by the
  * sha256 of their x column among the detect_stars outputs (direct or mirrored).
  */
@@ -124,7 +124,7 @@ function pairsFrom(o: any): Pairs {
   );
 }
 
-/** Same pairs: detections and stars identical; alt/az within the catalogue tolerance (1e-8 deg, PLAN §4.2). */
+/** Same pairs: detections and stars identical; alt/az within the catalogue tolerance (1e-8 deg). */
 function samePairs(a: Pairs, b: Pairs): boolean {
   if (a.length !== b.length) return false;
   for (const k of ["x", "y", "mag", "hip", "flux"] as const)
@@ -406,7 +406,7 @@ export const STAGES_MATCH: Record<string, (frame: Frame) => Row[] | Promise<Row[
     ];
   },
 
-  /** End to end from the file (PLAN §4.3): outcome, accepted step, model, pairs and residuals. */
+  /** End to end from the file: outcome, accepted step, model, pairs and residuals. */
   async cascade(frame) {
     const input = dump<any>(frame, "input");
     const c = input.case;

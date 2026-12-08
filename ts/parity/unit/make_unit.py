@@ -1,4 +1,4 @@
-"""Expected values of the pure functions for the TS unit tests (PLAN.md Phase 2-3), from the reference venv.
+"""Expected values of the pure functions for the TS unit tests, from the reference venv.
 
     ts/parity/.venv/bin/python ts/parity/unit/make_unit.py
 

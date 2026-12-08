@@ -3,13 +3,13 @@ import { CameraModel, residuals } from "../src/model.ts";
 import { arr, expected, maxAbsDiff, maxAngDiff, num } from "./expected.ts";
 
 const E = expected("model");
-const TOL = 1e-8; // px (PLAN §4.2 row model)
+const TOL = 1e-8; // px
 
 function every<T>(a: ArrayLike<T>, k: number): T[] {
   return Array.from(a).filter((_, i) => i % k === 0);
 }
 
-describe("camera model (PLAN §4.2 row model: <= 1e-8 px)", () => {
+describe("camera model (<= 1e-8 px)", () => {
   const alt = arr(E.grid.alt);
   const az = arr(E.grid.az);
   for (const c of E.cases) {
@@ -19,7 +19,7 @@ describe("camera model (PLAN §4.2 row model: <= 1e-8 px)", () => {
       expect(maxAbsDiff(x, arr(c.project.x))).toBeLessThan(TOL);
       expect(maxAbsDiff(y, arr(c.project.y))).toBeLessThan(TOL);
       // unproject: only pixels inside the horizon circle. Beyond the maximum of r(theta) the Newton iteration of
-      // theta does not converge (in Python either) and its value depends on the last bit (STATUS.md, oddities).
+      // theta does not converge (in Python either) and its value depends on the last bit.
       const ux = arr(c.unproject.x);
       const uy = arr(c.unproject.y);
       const inside = Array.from(ux, (_, i) => i).filter(
@@ -77,7 +77,7 @@ describe("camera model (PLAN §4.2 row model: <= 1e-8 px)", () => {
   }
 });
 
-describe("calibration.json (PLAN Phase 2: identical in both directions)", async () => {
+describe("calibration.json (identical in both directions)", async () => {
   const { pyJsonDumps } = await import("../src/pyjson.ts");
   for (const c of E.cases) {
     it(`${c.name}: Python file -> TS model -> file`, () => {

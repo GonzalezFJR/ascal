@@ -1,4 +1,4 @@
-"""Expected values for the TS unit tests of the matching and cascade pieces (PLAN.md Phase 6).
+"""Expected values for the TS unit tests of the matching and cascade pieces.
 
     ts/parity/.venv/bin/python ts/parity/unit/make_match.py
 

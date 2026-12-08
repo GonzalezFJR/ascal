@@ -1,5 +1,5 @@
 /**
- * Browser smoke test of the static web app (PLAN Phase 8): serves web/dist under a sub-path, uploads frames through
+ * Browser smoke test of the static web app: serves web/dist under a sub-path, uploads frames through
  * the form in headless Chrome (system browser, playwright-core) and checks the result against Python's.
  *
  *   npm run web:build && node bench/smoke.ts [--browser chrome|firefox] [--bench] [--only ID,ID] [--file ID=PATH]

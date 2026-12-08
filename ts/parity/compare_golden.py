@@ -1,4 +1,4 @@
-"""Compare two directories of reference dumps (determinism check of PLAN.md §3, Phase 0 task 3).
+"""Compare two directories of reference dumps (determinism check of the reference).
 
     python ts/parity/compare_golden.py DIR_A DIR_B
 

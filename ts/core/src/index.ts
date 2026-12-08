@@ -1,4 +1,4 @@
-/** @ascal/core: the ascal calibration pipeline in pure TypeScript (PLAN.md §2). */
+/** @ascal/core: the ascal calibration pipeline in pure TypeScript. */
 export const VERSION = "1.0.0";
 
 export { calibrate, evaluate, refine } from "./calibrate.ts";

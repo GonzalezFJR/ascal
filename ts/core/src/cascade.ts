@@ -389,7 +389,7 @@ export function calibrateFast(frame: Frame, site: Site, opts: FastOptions = {}):
   let found: [CalibrationResult, string, CameraModel] | null = null;
   const fOrig = Number(frame.info.fwhm ?? 4.0);
   const fixedDisc = config.get("disc");
-  // the Hough candidates are computed only if the cascade reaches them (same list, PLAN §4.4: faster, same results);
+  // the Hough candidates are computed only if the cascade reaches them (same list, faster, same results);
   // the image does not change between detection levels, so they are computed at most once
   const lazy = fixedDisc ? null : discHypothesesLazy(frame.width, frame.height, frame.disc, frame.gray);
   const hyp = (k: number): [string, [number, number, number]] | null =>

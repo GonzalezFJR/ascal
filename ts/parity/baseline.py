@@ -1,4 +1,4 @@
-"""Baseline table of the reference (PLAN.md Phase 0 task 4) from the dumps, as Markdown.
+"""Baseline table of the reference from the dumps, as Markdown.
 
     python ts/parity/baseline.py ts/parity/golden [ts/parity/golden-local]
 
