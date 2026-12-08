@@ -24,15 +24,33 @@ From `ts/`:
 
 ECharts is loaded from the jsDelivr CDN, as in the Python service.
 
+## Page
+
+Three views selected by the URL hash, in English (default) or Spanish (selector in the top bar, remembered in
+`localStorage`; texts in `src/i18n.js`):
+
+- `#/`: landing page (what ASCAL does, the reference paper, **Enter**);
+- `#/app`: calibration. Frames dropped (several at once) go to a queue. `readMeta` (`@ascal/io`, `io/src/meta.ts`)
+  reads the site and the exposure start from the file: FITS headers (SITELAT/SITELONG, OBSGEO-*, HIERARCH ESO TEL
+  GEO*, ...; DATE-OBS trusted as UTC only when TIMESYS and DATE agree) and EXIF/GPS tags (OffsetTimeOriginal or the
+  GPS time make the time UTC). A frame with a trusted UTC time and a site starts at once; otherwise a form asks for
+  them, prefilled with what was found (a camera-clock time with a time-zone selector), and can apply the site and the
+  time zone to the other frames. Frames are calibrated one at a time; **Calibrate together** runs one job on all the
+  frames with a time and the same site (`runJointJob`: the cascade on the frame with most detections, then one
+  refinement over all of them) and shows each frame with the common model;
+- `#/about`: what ASCAL is, how it works and how to use the calibration JSON with the Python package.
+
 ## Examples
 
-    node web/scripts/precompute.ts --sources DIR [DIR ...] [--only zro,dfn]
+    node web/scripts/precompute.ts --sources DIR [--sources DIR ...] [--ids zro,dfn,fripon-cardiff,fripon-honiton]
 
-calibrates every entry of `examples/web/examples.json` whose image is found (next to the JSON file, then in the
-`--sources` directories) and writes `web/public/examples/<id>/` (result.json, display.jpg, thumb.jpg,
-calibration.json, pairs.csv, panel.svg, log.txt) and `web/public/examples/examples.json`. Vite copies them into
-`dist/`. The folder is gitignored: apart from ZRO, the frames belong to other networks and are deployed, not
-committed (see the licences in `examples/web/examples.json`).
+copies the frames of the "Try an example" cards to `web/public/examples/<id>/` (the page downloads them and calibrates
+them live), calibrates each once with the same code to check it and to make `thumb.jpg`, and writes
+`web/public/examples/examples.json`. The default ids are the four frames with permissive licences (ZRO, MIT; DFN,
+FRIPON Cardiff and Honiton, CC BY 4.0); camera raw frames are converted to a JPEG of their green plane to stay under
+15 MB (the DFN NEF, 38 MB, becomes a 6.4 MB JPEG that calibrates with 1013 stars). Frames are looked up in
+`examples/web/`, then in the `--sources` directories (also as `<case>__<file>`, the test-set naming). The folder is
+gitignored: apart from ZRO the frames belong to other networks and are deployed with their credits, not committed.
 
 ## Smoke test
 

@@ -127,6 +127,23 @@ export interface JobHandlers {
 
 /** api/jobs: run the job in a worker. Returns a function that cancels it (terminates the worker). */
 export function startJob(name: string, bytes: Uint8Array, params: JobParams, h: JobHandlers): () => void {
+  return launch({ name, bytes, params }, [bytes.buffer as ArrayBuffer], h);
+}
+
+/** Frames of one camera and site calibrated together; `done` receives one output per frame. */
+export function startJointJob(
+  items: { name: string; bytes: Uint8Array; params: JobParams }[],
+  h: Omit<JobHandlers, "done"> & { done: (outs: JobOutput[]) => void },
+): () => void {
+  return launch(
+    { items },
+    items.map((it) => it.bytes.buffer as ArrayBuffer),
+    { ...h, done: h.done as unknown as JobHandlers["done"] },
+    true,
+  );
+}
+
+function launch(message: unknown, transfer: ArrayBuffer[], h: JobHandlers, joint = false): () => void {
   const worker = new Worker(new URL("./worker.ts", import.meta.url), { type: "module" });
   let finished = false;
   worker.onmessage = (ev: MessageEvent) => {
@@ -135,7 +152,7 @@ export function startJob(name: string, bytes: Uint8Array, params: JobParams, h: 
     else if (m.type === "done") {
       finished = true;
       worker.terminate();
-      h.done(m.output);
+      h.done(joint ? m.outputs : m.output);
     } else if (m.type === "error") {
       finished = true;
       worker.terminate();
@@ -148,7 +165,7 @@ export function startJob(name: string, bytes: Uint8Array, params: JobParams, h: 
     worker.terminate();
     h.error("internal", ev.message || "the calibration worker stopped (out of memory?)");
   };
-  worker.postMessage({ name, bytes, params }, [bytes.buffer as ArrayBuffer]);
+  worker.postMessage(message, transfer);
   return () => {
     if (!finished) worker.terminate();
     finished = true;

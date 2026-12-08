@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>ascal · all-sky camera calibration</title>
-<meta name="description" content="Give a night image of an all-sky camera, the site and the UTC time, and get its astrometric calibration from the stars. Everything runs in your browser: the image never leaves your computer.">
+<title>ASCAL · astrometric calibration of all-sky frames</title>
+<meta name="description" content="Astrometric calibration of all-sky camera frames from the stars, in your browser: drop a night image and get the mapping between pixels and the sky. Your images never leave your computer.">
 <link rel="icon" type="image/svg+xml" href="./favicon.svg">
 <link rel="stylesheet" href="./src/app.css">
 <script src="https://cdn.jsdelivr.net/npm/echarts@5.5.1/dist/echarts.min.js" defer></script>
@@ -12,193 +12,197 @@
 </head>
 <body>
 <header class="top">
-  <a class="brand" href="https://lumaria.allandestars.com/ascal" aria-label="ascal home">
+  <a class="brand" href="#/" aria-label="ASCAL">
     <img class="logo" src="./logo.svg" alt="" width="34" height="33">
-    <div>
-      <strong>ascal</strong><span class="ver" id="version"></span>
-      <small>Automatic astrometric calibration of all-sky cameras</small>
-    </div>
+    <div><strong>ASCAL</strong><span class="ver" id="version"></span></div>
   </a>
   <nav>
-    <a href="https://doi.org/10.33232/001c.173392" target="_blank" rel="noopener">Paper</a>
-    <a href="https://github.com/GonzalezFJR/ascal" target="_blank" rel="noopener">Code</a>
-    <a href="https://lumaria.allandestars.com" target="_blank" rel="noopener">Lumaria</a>
+    <a href="#/app" data-route="app" data-i18n="nav.calibrate">Calibrate</a>
+    <a href="#/about" data-route="about" data-i18n="nav.about">About ASCAL</a>
+    <a href="https://doi.org/10.33232/001c.173392" target="_blank" rel="noopener"><span data-i18n="nav.paper">Paper</span> ↗</a>
+    <a href="https://github.com/GonzalezFJR/ascal" target="_blank" rel="noopener"><span data-i18n="nav.code">Code</span> ↗</a>
   </nav>
+  <label class="lang"><span class="sr" data-i18n="lang.label">Language</span>
+    <select id="lang" aria-label="Language"><option value="en">EN</option><option value="es">ES</option></select>
+  </label>
 </header>
 
-<main>
-  <!-- 1. Form -->
-  <section class="card intro" id="form-card">
+<!-- ============================================================ landing -->
+<section class="page landing" id="page-landing" hidden>
+  <div class="hero">
+    <img class="hero-logo" src="./logo.svg" alt="" width="120" height="116">
+    <p class="kicker" data-i18n="landing.kicker">ASCAL</p>
+    <h1 data-i18n="landing.title">Astrometric calibration of all-sky frames</h1>
+    <p class="lead" data-i18n="landing.lead"></p>
+    <a class="enter" href="#/app" data-i18n="landing.enter">Enter</a>
+  </div>
+  <div class="features">
+    <p data-i18n-html="landing.f1"></p>
+    <p data-i18n-html="landing.f2"></p>
+    <p data-i18n-html="landing.f3"></p>
+  </div>
+  <figure class="landing-fig"><img src="./panel_example.jpg" alt="" loading="lazy"></figure>
+  <div class="paper-card">
+    <h2 data-i18n="landing.paper">Reference paper</h2>
+    <p class="cite" id="cite"></p>
+    <p class="cite-links"><a id="paper-doi" target="_blank" rel="noopener"><span data-i18n="landing.read">Read the paper</span> ↗</a>
+      <a id="paper-arxiv" target="_blank" rel="noopener">arXiv ↗</a></p>
+  </div>
+</section>
+
+<!-- ============================================================ about -->
+<section class="page about" id="page-about" hidden>
+  <article class="prose">
+    <h1 data-i18n="about.title">About ASCAL</h1>
+    <div data-i18n-html="about.html"></div>
+  </article>
+</section>
+
+<!-- ============================================================ calibration -->
+<main class="page" id="page-app" hidden>
+  <section class="card intro">
     <div class="intro-text">
-      <h1>Calibrate your all-sky camera from one night image</h1>
-      <p>Give the site and the UTC time of a clear night frame. <b>ascal</b> finds the stars, identifies them
-        without any prior calibration, mask or manual step, and fits the mapping between pixels and the sky
-        (altitude, azimuth): optical centre, focal length, fisheye distortion and tilt of the camera.</p>
-      <p class="muted">Fisheye cameras that see most of the sky, with stars down to magnitude 4–5. JPEG, PNG, TIFF, FITS (also tile-compressed .fz) or
-        camera raw. The calibration can fail if too few stars are visible, if there are clouds, or if the dome or lens is
-        dirty or covered with water drops.</p>
-      <p class="muted privacy"><b>No upload.</b> The calibration runs in this browser: your image never leaves your computer.</p>
-      <button type="button" class="examples-toggle" id="examples-toggle" hidden aria-expanded="false" aria-controls="examples">
-        <span>No image at hand? <b>Take a look at some examples</b></span>
-        <span class="chev" aria-hidden="true">▾</span>
-      </button>
+      <h1 data-i18n="app.title">Calibrate your frames</h1>
+      <p data-i18n="app.lead"></p>
+      <p class="muted privacy" data-i18n-html="privacy"></p>
+      <div class="drop" id="drop" tabindex="0" role="button">
+        <input type="file" id="file" multiple hidden>
+        <strong data-i18n="drop.title">Drop frames here</strong>
+        <span data-i18n="drop.sub">or click to choose files</span>
+        <small data-i18n="drop.formats"></small>
+      </div>
     </div>
-
-    <form id="form" autocomplete="off" novalidate>
-      <div class="drop" id="drop" tabindex="0" role="button" aria-label="Choose an image">
-        <input type="file" id="file" hidden>
-        <strong id="drop-title">Drop the image here</strong>
-        <span id="drop-sub">or click to choose a file</span>
-        <small id="formats"></small>
-      </div>
-
-      <div class="grid2">
-        <div class="field dt-field">
-          <label for="utc">Exposure start, UTC</label>
-          <div class="dt-input">
-            <input type="text" id="utc" inputmode="numeric" autocomplete="off" placeholder="YYYY-MM-DD hh:mm:ss"
-                   pattern="\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(:\d{2}(\.\d+)?)?Z?" required>
-            <button type="button" id="dt-open" class="dt-btn" aria-label="Open the calendar" aria-haspopup="dialog" title="Calendar">
-              <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.8" d="M4 6h16v14H4zM4 10h16M8 3v4M16 3v4"/></svg>
-            </button>
-          </div>
-          <div class="dtp" id="dtp" role="dialog" aria-label="Choose date and time (UTC)" hidden></div>
-        </div>
-        <label class="field">
-          <span>Exposure (s) <em>optional</em></span>
-          <input type="number" id="exposure" min="0" max="3600" step="any" placeholder="from the file">
-        </label>
-      </div>
-      <p class="hint" id="time-hint"></p>
-
-      <div class="grid3">
-        <label class="field">
-          <span>Latitude (° N)</span>
-          <input type="number" id="lat" min="-90" max="90" step="any" placeholder="43.2591" required>
-        </label>
-        <label class="field">
-          <span>Longitude (° E)</span>
-          <input type="number" id="lon" min="-180" max="360" step="any" placeholder="-6.6035" required>
-        </label>
-        <label class="field">
-          <span>Elevation (m)</span>
-          <input type="number" id="elev" min="-450" max="6000" step="any" value="0">
-        </label>
-      </div>
-      <button type="button" class="link" id="geo">Use my current location</button>
-
-      <details class="advanced">
-        <summary>Advanced options</summary>
-        <div class="grid3">
-          <label class="field">
-            <span title="Time allowed for the search of the calibration, star detection not included">Search time budget (s)</span>
-            <input type="number" id="max-time" min="10" max="180" step="1" value="40">
-          </label>
-          <label class="field">
-            <span>Image parity</span>
-            <select id="parity">
-              <option value="auto">automatic</option>
-              <option value="direct">direct</option>
-              <option value="mirror">mirrored</option>
-            </select>
-          </label>
-          <label class="field">
-            <span>Detection kernel</span>
-            <input type="text" id="fwhm" value="auto" placeholder="auto or 1.5–15 px" title="Star-detection kernel FWHM: auto, or 1.5 to 15 pixels">
-          </label>
-        </div>
-      </details>
-
-      <button type="submit" class="primary" id="submit">Calibrate</button>
-      <p class="status" id="status" role="status"></p>
-    </form>
-
     <div class="examples" id="examples" hidden>
+      <h2 data-i18n="examples.title">Try an example</h2>
+      <p class="muted small" data-i18n="examples.sub"></p>
       <div class="examples-grid" id="example-cards"></div>
     </div>
   </section>
 
-  <!-- 2. Progress -->
-  <section class="card progress" id="progress" hidden>
-    <div class="progress-head">
-      <span class="spinner" id="spinner"></span>
-      <div>
-        <strong id="progress-title">Waiting…</strong>
-        <small id="progress-sub"></small>
+  <section class="card queue" id="queue" hidden>
+    <div class="queue-head">
+      <h2 data-i18n="queue.title">Frames</h2>
+      <div class="actions">
+        <button type="button" id="together" data-i18n-title="queue.togetherHint"><span data-i18n="queue.together">Calibrate together</span></button>
+        <button type="button" class="ghost" id="clear" data-i18n="queue.clear">Clear list</button>
       </div>
-      <button type="button" class="ghost" id="cancel" hidden>Cancel</button>
-      <button type="button" class="ghost" id="new-1" hidden>New calibration</button>
     </div>
-    <pre class="log" id="log"></pre>
+    <ul class="queue-list" id="queue-list"></ul>
+    <p class="status" id="status" role="status"></p>
+
+    <form class="needs" id="needs" autocomplete="off" novalidate hidden>
+      <h3 id="needs-title"></h3>
+      <p class="muted small" id="needs-lead"></p>
+      <div class="grid2">
+        <div class="field dt-field">
+          <label for="utc" data-i18n="f.utc">Exposure start</label>
+          <div class="dt-input">
+            <input type="text" id="utc" inputmode="numeric" autocomplete="off" placeholder="YYYY-MM-DD hh:mm:ss">
+            <button type="button" id="dt-open" class="dt-btn" aria-haspopup="dialog" title="Calendar">
+              <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.8" d="M4 6h16v14H4zM4 10h16M8 3v4M16 3v4"/></svg>
+            </button>
+          </div>
+          <div class="dtp" id="dtp" role="dialog" hidden></div>
+        </div>
+        <label class="field">
+          <span data-i18n="f.tz">Time zone of this time</span>
+          <select id="tz"></select>
+        </label>
+      </div>
+      <div class="grid3">
+        <label class="field"><span data-i18n="f.lat">Latitude (° N)</span>
+          <input type="number" id="lat" min="-90" max="90" step="any" placeholder="43.2591"></label>
+        <label class="field"><span data-i18n="f.lon">Longitude (° E)</span>
+          <input type="number" id="lon" min="-180" max="360" step="any" placeholder="-6.6035"></label>
+        <label class="field"><span data-i18n="f.elev">Elevation (m)</span>
+          <input type="number" id="elev" min="-450" max="6000" step="any" value="0"></label>
+      </div>
+      <div class="row">
+        <button type="button" class="link" id="geo" data-i18n="f.geo">Use my current location</button>
+        <label class="field inline"><span><span data-i18n="f.exposure">Exposure (s)</span> <em data-i18n="f.optional">optional</em></span>
+          <input type="number" id="exposure" min="0" max="3600" step="any"></label>
+      </div>
+      <label class="check"><input type="checkbox" id="apply-all" checked> <span data-i18n="f.applyAll"></span></label>
+      <div class="row">
+        <button type="submit" class="primary" id="submit" data-i18n="f.submit">Calibrate</button>
+        <button type="button" class="ghost" id="needs-later" data-i18n="f.later">Not now</button>
+      </div>
+    </form>
+
+    <details class="advanced">
+      <summary data-i18n="adv.title">Advanced options (all frames)</summary>
+      <div class="grid3">
+        <label class="field"><span data-i18n="adv.maxtime" data-i18n-title="adv.maxtimeTip">Search time budget (s)</span>
+          <input type="number" id="max-time" min="10" max="180" step="1" value="40"></label>
+        <label class="field"><span data-i18n="adv.parity">Image parity</span>
+          <select id="parity">
+            <option value="auto" data-i18n="adv.auto">automatic</option>
+            <option value="direct" data-i18n="adv.direct">direct</option>
+            <option value="mirror" data-i18n="adv.mirror">mirrored</option>
+          </select></label>
+        <label class="field"><span data-i18n="adv.kernel" data-i18n-title="adv.kernelTip">Detection kernel</span>
+          <input type="text" id="fwhm" value="auto" placeholder="auto, 1.5–15"></label>
+      </div>
+    </details>
   </section>
 
-  <!-- 3. Viewer -->
+  <!-- viewer of the selected result -->
   <section class="viewer-wrap" id="viewer-wrap" hidden>
     <div class="viewer-head">
       <div>
-        <h2 id="result-title">Calibration</h2>
+        <h2 id="result-title"></h2>
         <small id="result-sub"></small>
         <p class="ex-meta" id="ex-meta" hidden></p>
         <p class="notice" id="expiry-note" hidden></p>
-      </div>
-      <div class="actions">
-        <button type="button" class="ghost" id="new-2">New calibration</button>
-        <button type="button" class="ghost" id="share">Copy link</button>
+        <div class="frame-tabs" id="frame-tabs" hidden></div>
       </div>
     </div>
     <div class="viewer">
       <aside class="layers" id="layers">
-        <h3>Layers</h3>
+        <h3 data-i18n="v.layers">Layers</h3>
         <div id="layer-list"></div>
-        <h3>Image</h3>
-        <label class="slider">Brightness <input type="range" id="bright" min="0.3" max="3" step="0.05" value="1"></label>
-        <label class="slider">Contrast <input type="range" id="contrast" min="0.3" max="3" step="0.05" value="1"></label>
-        <label class="slider">Residual arrows ×<span id="vec-k">100</span> <input type="range" id="vec" min="10" max="500" step="10" value="100"></label>
-        <h3>Export</h3>
+        <h3 data-i18n="v.image">Image</h3>
+        <label class="slider"><span data-i18n="v.bright">Brightness</span> <input type="range" id="bright" min="0.3" max="3" step="0.05" value="1"></label>
+        <label class="slider"><span data-i18n="v.contrast">Contrast</span> <input type="range" id="contrast" min="0.3" max="3" step="0.05" value="1"></label>
+        <label class="slider"><span><span data-i18n="v.arrows">Residual arrows ×</span><span id="vec-k">100</span></span> <input type="range" id="vec" min="10" max="500" step="10" value="100"></label>
+        <h3 data-i18n="v.export">Export</h3>
         <div class="exports">
-          <button type="button" id="exp-png">Image with layers (PNG)</button>
-          <a class="btn" id="exp-cal" download>Calibration (JSON)</a>
-          <button type="button" id="exp-all">All results (JSON)</button>
-          <a class="btn" id="exp-csv" download>Matched stars (CSV)</a>
-          <a class="btn" id="exp-panel" download>Summary figure (PNG)</a>
+          <a class="btn primary-btn" id="exp-cal" download data-i18n="v.cal">Calibration parameters (JSON)</a>
+          <button type="button" id="exp-png" data-i18n="v.png">Image with layers (PNG)</button>
+          <button type="button" id="exp-all" data-i18n="v.all">All results (JSON)</button>
+          <a class="btn" id="exp-csv" download data-i18n="v.csv">Matched stars (CSV)</a>
+          <a class="btn" id="exp-panel" download data-i18n="v.panel">Summary figure (PNG)</a>
         </div>
       </aside>
       <div class="stage" id="stage">
         <canvas id="canvas"></canvas>
         <div class="zoom">
-          <button type="button" id="zin" title="Zoom in">+</button>
-          <button type="button" id="zout" title="Zoom out">−</button>
-          <button type="button" id="zfit" title="Fit">⤢</button>
-          <button type="button" id="z1" title="1 image pixel = 1 screen pixel">1:1</button>
+          <button type="button" id="zin" data-i18n-title="v.zin">+</button>
+          <button type="button" id="zout" data-i18n-title="v.zout">−</button>
+          <button type="button" id="zfit" data-i18n-title="v.zfit">⤢</button>
+          <button type="button" id="z1" data-i18n-title="v.z1">1:1</button>
         </div>
-        <div class="readout" id="readout">Move over the image</div>
+        <div class="readout" id="readout"></div>
         <div class="tip" id="tip" hidden></div>
-        <div class="hint-overlay">Scroll or pinch to zoom · drag to pan · double-click to zoom in</div>
+        <div class="hint-overlay" data-i18n="v.hint"></div>
       </div>
     </div>
   </section>
 
-  <!-- 4. Results -->
   <section class="results" id="results" hidden>
     <div class="kpis" id="kpis"></div>
     <div class="tables" id="tables"></div>
-    <h2 class="section">Diagnostics</h2>
-    <p class="muted small">Every chart is interactive: hover for details, drag a box or use the wheel to zoom, and click a
-      star to centre it in the image.</p>
+    <h2 class="section" data-i18n="c.diag">Diagnostics</h2>
+    <p class="muted small" data-i18n="c.diagNote"></p>
     <div class="charts" id="charts"></div>
     <details class="card logbox">
-      <summary>Calibration log</summary>
+      <summary data-i18n="c.log">Calibration log</summary>
       <pre class="log" id="log-final"></pre>
     </details>
   </section>
 </main>
 
-<footer>
-  <p><b>ascal</b> is the calibration software of the <a href="https://lumaria.allandestars.com" target="_blank" rel="noopener">Lumaria</a>
-    light-pollution monitoring network (Allande Stars). Method: J. R. González Fernández, L. Hermosa Muñoz, M. Fernández Alonso,
-    L. González Cuesta, <a class="paper-link" href="https://doi.org/10.33232/001c.173392" target="_blank" rel="noopener"><i>Automatic
-    astrometric calibration of low-cost all-sky cameras</i></a>, The Open Journal of Astrophysics 9, 173392 (2026).
-    Star positions from Hipparcos (ESA 1997); constellation figures from d3-celestial (O. Frohn).</p>
-</footer>
+<footer><p data-i18n-html="footer.html"></p>
+  <p class="muted" data-i18n="footer.credits"></p></footer>
 </body>
 </html>

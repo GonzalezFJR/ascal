@@ -15,6 +15,7 @@ export { readExif } from "./exif.ts";
 export { readFits } from "./fits.ts";
 export type { Pixels } from "./gray.ts";
 export { encodeJpeg } from "./jpeg.ts";
+export { type FrameMeta, readMeta } from "./meta.ts";
 export { encodePng } from "./pngenc.ts";
 export { decodeRaw, librawVersion } from "./raw.ts";
 export { frameTime, kindOf, localToUtc } from "./time.ts";

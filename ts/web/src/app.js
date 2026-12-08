@@ -1,16 +1,19 @@
-/* ascal web app, static version (TS port, docs/port-ts/PLAN.md Phase 8).
+/* ascal web app, static version (TS port, docs/port-ts/PLAN.md Phase 8; page design of 2026-12-08).
  *
- * Form -> calibration in a worker (local.ts, job.ts) -> result.json + display.jpg as blob URLs -> layered viewer,
- * tables and ECharts diagnostics. No server: the image never leaves the browser. Examples are static files under
- * examples/<id>/ (web/scripts/precompute.ts). All URLs are relative, so the page works under any path prefix.
+ * Three views selected by the URL hash: landing (#/), calibration (#/app) and About (#/about), in English or Spanish
+ * (i18n.js). Frames dropped on the calibration view go to a queue: their time and site are read from the file
+ * (readMeta: FITS header, EXIF, GPS); a frame with both starts at once, otherwise the page asks for them. Frames are
+ * calibrated one at a time in a worker (local.ts, job.ts), or together in one job. Examples are real frames
+ * downloaded from examples/<id>/ and calibrated live. All URLs are relative, so the page works under any prefix.
  *
  * CameraModel replicates ascal/model.py (rigid rotation + Kannala-Brandt + image rotation + optional decentering +
- * mirror) to read (alt, az) under the cursor without asking the server. Keep it in sync with model.py.
+ * mirror) to read (alt, az) under the cursor. Keep it in sync with model.py.
  */
 import { VERSION } from "@ascal/core";
-import { estimateBytes, readTimestamp, startJob, svgToPng } from "./local.ts";
+import { readMeta } from "@ascal/io";
+import { PAPER, initialLang, lang, setLang, t } from "./i18n.js";
+import { estimateBytes, startJob, startJointJob, svgToPng } from "./local.ts";
 
-// What the server's api/config returned
 const CONFIG = { version: VERSION, max_mb: 2000, max_time: 180, default_time: 40, elev_range: [-450, 6000], fwhm_range: [1.5, 15] };
 
 (() => {
@@ -68,218 +71,390 @@ const CONFIG = { version: VERSION, max_mb: 2000, max_time: 180, default_time: 40
   }
 
   // ---------------------------------------------------------------- state
-  const S = { cfg: null, file: null, example: null, job: null, cancel: null, blobs: [], R: null, model: null, img: null,
+  const S = { cfg: { ...CONFIG, examples: [] }, R: null, model: null, img: null, view: null, blobs: [],
               W: 0, H: 0, scale: 1, ox: 0, oy: 0, fit: 1, focus: null, charts: [], pointers: new Map(), pinch: null };
   const LAYERS = [
-    { id: "image", label: "Image", color: "#666", on: true },
-    { id: "pairs", label: "Matched stars", color: "#4da3ff", on: true },
-    { id: "vectors", label: "Residual arrows", color: "#ff6bd6", on: false },
-    { id: "detections", label: "All detections", color: "#22d3ee", on: false },
-    { id: "catalog", label: "Catalogue stars", color: "#4ade80", on: false },
-    { id: "names", label: "Star names", color: "#ffe08a", on: true },
-    { id: "grid", label: "Alt/az grid", color: "#9fb4c8", on: true },
-    { id: "cardinal", label: "Cardinal points", color: "#f4a948", on: true },
-    { id: "constellations", label: "Constellations", color: "#ff9f1c", on: true },
-    { id: "constnames", label: "Constellation names", color: "#ffc477", on: false },
-    { id: "markers", label: "Zenith and optical centre", color: "#ff5c5c", on: false },
+    { id: "image", color: "#666", on: true },
+    { id: "pairs", color: "#4da3ff", on: true },
+    { id: "vectors", color: "#ff6bd6", on: false },
+    { id: "detections", color: "#22d3ee", on: false },
+    { id: "catalog", color: "#4ade80", on: false },
+    { id: "names", color: "#ffe08a", on: true },
+    { id: "grid", color: "#9fb4c8", on: true },
+    { id: "cardinal", color: "#f4a948", on: true },
+    { id: "constellations", color: "#ff9f1c", on: true },
+    { id: "constnames", color: "#ffc477", on: false },
+    { id: "markers", color: "#ff5c5c", on: false },
   ];
   const ON = Object.fromEntries(LAYERS.map((l) => [l.id, l.on]));
 
-  // ---------------------------------------------------------------- form
-  const status = (t, err) => { const el = $("status"); el.textContent = t || ""; el.className = "status" + (err ? " error" : ""); };
+  /** Queue of frames. item: {id, kind: "file"|"group", name, file, size, meta, params, src, state, out, outs, err,
+   *  log, t0, example, members, show}. params: {utc, lat, lon, elev, exposure}; src: {time, site} sources. */
+  const Q = { items: [], seq: 0, running: null, cancel: null, editing: null, site: null, shown: null, auto: true };
+  const status = (msg, err) => { const el = $("status"); el.textContent = msg || ""; el.className = "status" + (err ? " error" : ""); };
+
+  // ---------------------------------------------------------------- routes and language
+  function route() {
+    const h = location.hash;
+    const page = h.startsWith("#/app") || h.startsWith("#example=") ? "app" : h.startsWith("#/about") ? "about" : "landing";
+    for (const p of ["landing", "app", "about"]) $(`page-${p}`).hidden = p !== page;
+    document.querySelectorAll("[data-route]").forEach((a) => a.classList.toggle("active", a.dataset.route === page));
+    const x = h.match(/example=([A-Za-z0-9_-]+)/);
+    if (x) { history.replaceState(null, "", "#/app"); const e = S.cfg.examples.find((q) => q.id === x[1]); if (e) runExample(e); }
+    if (page === "app" && S.img) requestAnimationFrame(() => { resize(); fitView(); S.charts.forEach((c) => c.resize()); });
+    window.scrollTo({ top: 0 });
+  }
+  window.addEventListener("hashchange", route);
+
+  function relang(l) {
+    setLang(l);
+    $("lang").value = lang();
+    $("cite").innerHTML = `${esc(PAPER.authors)}, <i>${esc(PAPER.title)}</i>, ${esc(PAPER.journal)}. doi:10.33232/001c.173392 · arXiv:2609.15724`;
+    $("readout").textContent = t("v.move");
+    buildExamples(S.cfg.examples);
+    fillTz();
+    if (Q.editing) openNeeds(Q.editing, true);
+    renderQueue();
+    if (S.R) { showHeader(); buildLayers(); renderTables(); renderCharts(); }
+  }
+  $("lang").addEventListener("change", () => relang($("lang").value));
 
   async function init() {
-    S.cfg = { ...CONFIG, examples: [] };
     $("version").textContent = "v" + S.cfg.version;
     $("max-time").max = S.cfg.max_time;
-    $("formats").textContent = "JPEG, PNG, TIFF, FITS (also .fz), camera raw · processed in this browser";
     $("elev").min = S.cfg.elev_range[0]; $("elev").max = S.cfg.elev_range[1];
+    $("paper-doi").href = PAPER.doi; $("paper-arxiv").href = PAPER.arxiv;
     try { S.cfg.examples = await (await fetch("examples/examples.json")).json(); } catch (_) { /* no examples deployed */ }
-    buildExamples(S.cfg.examples || []);
-    const x = location.hash.match(/example=([A-Za-z0-9_-]+)/);
-    if (x) { const e = (S.cfg?.examples || []).find((q) => q.id === x[1]); if (e) openExample(e); }
+    relang(initialLang());
+    route();
   }
 
-  // ---------------------------------------------------------------- precomputed examples
+  // ---------------------------------------------------------------- examples (live)
   function buildExamples(list) {
-    if (!list.length) return;
-    $("examples-toggle").hidden = false;
+    $("examples").hidden = !list.length;
     $("example-cards").innerHTML = list.map((e) => `<button type="button" class="ex-card" data-id="${esc(e.id)}">
         <img src="examples/${encodeURIComponent(e.id)}/thumb.jpg" alt="" loading="lazy" width="360" height="360">
         <span class="ex-body"><strong>${esc(e.title)}</strong><span>${esc(e.place)}</span>
-        <span>${esc(e.camera)} · ${esc(e.format)}</span><span>${esc(e.operator)}</span></span></button>`).join("");
-    $("example-cards").querySelectorAll(".ex-card").forEach((b) => b.addEventListener("click", () => openExample(list.find((e) => e.id === b.dataset.id))));
-  }
-  $("examples-toggle").addEventListener("click", () => {
-    const open = $("examples").hidden;
-    $("examples").hidden = !open; $("examples-toggle").setAttribute("aria-expanded", String(open));
-    if (open) $("examples").scrollIntoView({ behavior: "smooth", block: "nearest" });
-  });
-
-  async function openExample(e) {
-    showProgress();
-    $("progress-title").textContent = "Loading…"; $("progress-sub").textContent = `${e.title} · example`;
-    $("log").hidden = true;
-    history.replaceState(null, "", "#example=" + e.id);
-    const base = `examples/${encodeURIComponent(e.id)}`;
-    const wait = new Promise((r) => setTimeout(r, 1200));
-    let log = "";
-    try { log = await (await fetch(`${base}/log.txt`)).text(); } catch (_) { /* optional */ }
-    const src = { result: async () => (await fetch(`${base}/result.json`)).json(), url: (name) => `${base}/${name}`,
-                  panel: async () => (await fetch(`${base}/panel.svg`)).text() };
-    await loadResult(src, { log: log.split("\n").filter(Boolean), example: e }, wait);
+        <span>${esc(e.camera.replace(/,?\s*raw \w+$/i, ""))} · ${esc(e.frame.split(".").pop().toUpperCase())}${e.converted_from ? ` (${esc(t("examples.from", { f: e.converted_from }))})` : ""}, ${fmt(e.bytes / 1e6, 1)} MB</span>
+        <span class="ex-credit">${esc(t("examples.credit"))}: ${esc(e.credit)}</span></span></button>`).join("");
+    $("example-cards").querySelectorAll(".ex-card").forEach((b) => b.addEventListener("click", () => runExample(list.find((e) => e.id === b.dataset.id))));
   }
 
-  function setFile(f) {
-    S.file = f;
-    $("drop").classList.add("set");
-    $("drop-title").textContent = f.name;
-    $("drop-sub").textContent = (f.size / 1e6).toFixed(1) + " MB · click to change";
-    $("time-hint").className = "hint"; $("time-hint").textContent = "Reading the time stamp of the file…";
-    f.arrayBuffer().then((b) => readTimestamp(f.name, new Uint8Array(b))).then((x) => {
-      if (x.exposure_s && !$("exposure").value) $("exposure").value = x.exposure_s;
-      if (x.datetime) {
-        const iso = x.datetime.slice(0, 19);
-        const fits = (x.source || "").startsWith("FITS");
-        if (fits || !$("utc").value) $("utc").value = iso.replace("T", " ");
-        $("time-hint").className = "hint found";
-        $("time-hint").textContent = fits ? `Time taken from the FITS header (${iso.replace("T", " ")} UTC).`
-          : `Found ${iso.replace("T", " ")} in the ${x.source}. Check it is UTC and the start of the exposure.`;
-      } else {
-        $("time-hint").textContent = "No time stamp in the file: type the UTC start of the exposure.";
-      }
-    }).catch(() => { $("time-hint").textContent = ""; });
+  async function runExample(e) {
+    const it = addItem({ name: e.frame, size: e.bytes, example: e, state: "reading" });
+    renderQueue(); $("queue").scrollIntoView({ behavior: "smooth", block: "start" });
+    try {
+      const r = await fetch(`examples/${encodeURIComponent(e.id)}/${encodeURIComponent(e.frame)}`);
+      if (!r.ok) throw new Error(String(r.status));
+      it.file = new File([await r.blob()], e.frame);
+    } catch (_) { it.state = "failed"; it.err = { kind: "input", message: t("err.example") }; renderQueue(); return; }
+    it.params = { utc: e.utc, lat: e.lat, lon: e.lon, elev: e.elev ?? 0, exposure: e.exposure ?? null };
+    it.src = { time: "example", site: "example" };
+    it.state = "queued"; Q.auto = true;
+    renderQueue(); schedule();
   }
+
+  // ---------------------------------------------------------------- adding frames
+  function addItem(fields) {
+    const it = { id: ++Q.seq, kind: "file", log: [], params: {}, src: {}, meta: {}, ...fields };
+    Q.items.push(it); $("queue").hidden = false;
+    return it;
+  }
+
+  const SRC = (s) => (s ? s.split(":")[0] : "");
+  async function addFiles(files) {
+    status("");
+    const added = [...files].map((f) => addItem({ name: f.name, file: f, size: f.size, state: "reading" }));
+    renderQueue();
+    $("queue").scrollIntoView({ behavior: "smooth", block: "start" });
+    for (const it of added) {
+      let meta = {};
+      try { meta = await readMeta(it.name, new Uint8Array(await it.file.arrayBuffer())); } catch (_) { /* no metadata */ }
+      it.meta = meta;
+      if (meta.time) { it.params.utc = meta.time.iso; it.src.time = meta.time.utc ? SRC(meta.time.source) : null; }
+      if (meta.exposure_s) it.params.exposure = meta.exposure_s;
+      if (meta.location) Object.assign(it.params, { lat: meta.location.lat, lon: meta.location.lon, elev: meta.location.elev ?? 0 }), (it.src.site = SRC(meta.location.source));
+      else if (Q.site) Object.assign(it.params, Q.site), (it.src.site = "user");
+      it.state = complete(it) ? "queued" : "needs";
+      renderQueue();
+    }
+    Q.auto = true;
+    schedule();
+    const first = Q.items.find((x) => x.state === "needs");
+    if (first && !Q.editing) openNeeds(first);
+  }
+  /** Time trusted as UTC and site known. */
+  const complete = (it) => !!(it.src.time && it.src.site && it.params.utc && Number.isFinite(it.params.lat) && Number.isFinite(it.params.lon));
 
   const drop = $("drop"), fileIn = $("file");
   drop.addEventListener("click", () => fileIn.click());
   drop.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); fileIn.click(); } });
-  fileIn.addEventListener("change", () => fileIn.files[0] && setFile(fileIn.files[0]));
+  fileIn.addEventListener("change", () => { if (fileIn.files.length) addFiles(fileIn.files); fileIn.value = ""; });
   ["dragenter", "dragover"].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.add("over"); }));
   ["dragleave", "drop"].forEach((ev) => drop.addEventListener(ev, () => drop.classList.remove("over")));
-  drop.addEventListener("drop", (e) => { e.preventDefault(); if (e.dataTransfer.files[0]) setFile(e.dataTransfer.files[0]); });
+  drop.addEventListener("drop", (e) => { e.preventDefault(); if (e.dataTransfer.files.length) addFiles(e.dataTransfer.files); });
+
+  // ---------------------------------------------------------------- queue view
+  const srcLabel = (s) => (s ? t(`src.${s}`) : "");
+  function metaLine(it) {
+    if (it.kind === "group") return esc(it.members.map((m) => m.name).join(", "));
+    const p = it.params;
+    const time = p.utc ? `${p.utc.replace("T", " ").slice(0, 19)} ${it.src.time ? "UTC" : ""} <small>(${it.src.time ? srcLabel(it.src.time) : t("meta.local")})</small>`
+      : `<span class="miss">${t("meta.missing")}</span>`;
+    const site = Number.isFinite(p.lat) ? `${fmt(p.lat, 4)}°, ${fmt(p.lon, 4)}° <small>(${srcLabel(it.src.site)})</small>` : `<span class="miss">${t("meta.missing")}</span>`;
+    return `${t("meta.time")}: ${time} · ${t("meta.site")}: ${site}`;
+  }
+  function stateLabel(it) {
+    switch (it.state) {
+      case "running": return t("st.running", { s: fmt((performance.now() - it.t0) / 1000, 0) });
+      case "done": if (it.kind === "group") return t("st.groupDone", { n: it.outs[0].result.joint.n_pairs });
+        return t("st.done", { n: it.out.result.summary.n_pairs, m: fmt(it.out.result.summary.median_px) });
+      default: return t(`st.${it.state}`);
+    }
+  }
+  function renderQueue() {
+    const list = $("queue-list");
+    if (!Q.items.length) { $("queue").hidden = true; return; }
+    $("queue").hidden = false;
+    list.innerHTML = Q.items.map((it) => {
+      const title = it.kind === "group" ? t("queue.group", { n: it.members.length }) : it.name;
+      const acts = [];
+      if (it.state === "done") acts.push(`<button type="button" data-a="view">${t("act.view")}</button>`);
+      if (it.kind === "file" && ["needs", "queued", "failed", "done", "cancelled"].includes(it.state)) acts.push(`<button type="button" class="ghost" data-a="edit">${t("act.edit")}</button>`);
+      if (["failed", "cancelled"].includes(it.state) && (it.kind === "group" || complete(it))) acts.push(`<button type="button" class="ghost" data-a="retry">${t("act.retry")}</button>`);
+      if (it.state === "running" || it.state === "queued") acts.push(`<button type="button" class="ghost" data-a="cancel">${t("act.cancel")}</button>`);
+      if (it.log.length) acts.push(`<button type="button" class="ghost" data-a="log">${t("act.log")}</button>`);
+      if (it.state !== "running") acts.push(`<button type="button" class="ghost icon" data-a="remove" title="${t("act.remove")}" aria-label="${t("act.remove")}">×</button>`);
+      const err = it.err ? `<div class="error-box"><b>${esc(t(`fail.${it.err.kind}`) || "")}</b>: ${esc(it.err.message)}${it.err.kind === "calibration" ? `<ul>${t("fail.tips")}</ul>` : ""}</div>` : "";
+      return `<li class="qi st-${it.state}${Q.shown === it ? " shown" : ""}" data-id="${it.id}">
+        <span class="dot" aria-hidden="true"></span>
+        <div class="qi-main"><div class="qi-name">${esc(title)}${it.example ? ` <small class="tag">${t("src.example")}</small>` : ""}</div>
+          <div class="qi-meta">${metaLine(it)}</div>${err}
+          <pre class="log" ${it.showLog ? "" : "hidden"}>${esc(it.log.join("\n"))}</pre></div>
+        <span class="qi-state">${esc(stateLabel(it))}</span>
+        <div class="qi-acts">${acts.join("")}</div></li>`;
+    }).join("");
+    const cand = togetherCandidates();
+    $("together").hidden = cand.length < 2;
+  }
+  $("queue-list").addEventListener("click", (e) => {
+    const b = e.target.closest("button[data-a]"); if (!b) return;
+    const it = Q.items.find((x) => x.id === +b.closest(".qi").dataset.id); if (!it) return;
+    const a = b.dataset.a;
+    if (a === "view") show(it);
+    else if (a === "edit") openNeeds(it);
+    else if (a === "retry") { it.err = null; it.state = "queued"; renderQueue(); schedule(); }
+    else if (a === "cancel") cancelItem(it);
+    else if (a === "log") { it.showLog = !it.showLog; renderQueue(); }
+    else if (a === "remove") { Q.items = Q.items.filter((x) => x !== it); if (Q.editing === it) closeNeeds(); if (Q.shown === it) hideResult(); renderQueue(); }
+  });
+  setInterval(() => { if (Q.running) { const el = document.querySelector(`.qi[data-id="${Q.running.id}"] .qi-state`); if (el) el.textContent = stateLabel(Q.running); } }, 500);
+  $("clear").addEventListener("click", () => {
+    if (Q.running) cancelItem(Q.running);
+    Q.items = []; closeNeeds(); hideResult(); renderQueue(); status("");
+  });
+
+  // ---------------------------------------------------------------- calibration jobs
+  function options() {
+    const kw = ($("fwhm").value || "auto").trim().toLowerCase(), [k0, k1] = S.cfg.fwhm_range;
+    if (kw !== "auto" && !(+kw >= k0 && +kw <= k1)) throw new Error(t("err.kernel", { a: k0, b: k1 }));
+    const mt = +($("max-time").value || 40), mtx = S.cfg.max_time;
+    if (!(mt >= 10 && mt <= mtx)) throw new Error(t("err.maxtime", { b: mtx }));
+    return { max_time: mt, parity: $("parity").value, fwhm: kw === "auto" ? "auto" : +kw };
+  }
+  const jobParams = (it, o) => ({ utc: it.params.utc, lat: +it.params.lat, lon: +it.params.lon, elev: +(it.params.elev || 0),
+                                  exposure: it.params.exposure ? +it.params.exposure : null, ...o });
+
+  async function memoryOk(files) {
+    let need = 0;
+    for (const f of files) need += await estimateBytes(new Uint8Array(await f.arrayBuffer()), f.name);
+    const dev = navigator.deviceMemory;
+    if (need > 3.5e9) throw new Error(t("err.memory", { g: fmt(need / 1e9, 1) }));
+    if (dev && need > dev * 1e9 * 0.5 && !confirm(t("err.memoryAsk", { g: fmt(need / 1e9, 1), d: dev }))) return false;
+    return true;
+  }
+
+  function schedule() {
+    if (Q.running) return;
+    const it = Q.items.find((x) => x.state === "queued");
+    if (it) run(it);
+  }
+
+  async function run(it) {
+    Q.running = it; it.err = null; it.log = []; it.t0 = performance.now(); it.state = "running";
+    renderQueue();
+    const finish = () => { Q.running = null; Q.cancel = null; renderQueue(); schedule(); };
+    const fail = (kind, message) => { it.state = kind === "cancelled" ? "cancelled" : "failed"; if (kind !== "cancelled") it.err = { kind, message }; finish(); };
+    try {
+      const o = options();
+      const files = it.kind === "group" ? it.members.map((m) => m.file) : [it.file];
+      for (const f of files) if (f.size > S.cfg.max_mb * 1e6) throw new Error(t("err.size", { b: S.cfg.max_mb }));
+      if (!(await memoryOk(files))) return fail("cancelled", "");
+      const log = (line) => { it.log.push(line); const pre = document.querySelector(`.qi[data-id="${it.id}"] pre.log`); if (pre) { pre.textContent = it.log.join("\n"); pre.scrollTop = 1e9; } };
+      if (it.kind === "group") {
+        const items = [];
+        for (const m of it.members) items.push({ name: m.name, bytes: new Uint8Array(await m.file.arrayBuffer()), params: jobParams(m, o) });
+        Q.cancel = startJointJob(items, { log, done: (outs) => { it.outs = outs; it.state = "done"; finish(); autoShow(it); }, error: fail });
+      } else {
+        const bytes = new Uint8Array(await it.file.arrayBuffer());
+        Q.cancel = startJob(it.name, bytes, jobParams(it, o), { log, done: (out) => { it.out = out; it.state = "done"; finish(); autoShow(it); }, error: fail });
+      }
+    } catch (e) { fail("input", e.message); }
+  }
+
+  function cancelItem(it) {
+    if (Q.running === it && Q.cancel) { Q.cancel(); Q.running = null; Q.cancel = null; it.state = "cancelled"; renderQueue(); schedule(); }
+    else if (it.state === "queued") { it.state = "cancelled"; renderQueue(); }
+  }
+
+  function togetherCandidates() {
+    const c = Q.items.filter((x) => x.kind === "file" && x.state !== "running" && x.state !== "reading" && complete(x));
+    if (c.length < 2) return [];
+    const near = (a, b) => Math.hypot((a.params.lat - b.params.lat) * 111, (a.params.lon - b.params.lon) * 111 * Math.cos(a.params.lat * DEG)) < 1;
+    return c.filter((x) => near(x, c[0]));
+  }
+  $("together").addEventListener("click", () => {
+    const c = togetherCandidates();
+    if (c.length < 2) return status(t("err.together"), true);
+    status("");
+    const g = addItem({ kind: "group", name: "", members: c, state: "queued" });
+    Q.items = Q.items.filter((x) => x !== g); Q.items.unshift(g);
+    Q.auto = true; renderQueue(); schedule();
+  });
+
+  // ---------------------------------------------------------------- time and site form
+  function fillTz() {
+    const sel = $("tz"), v = sel.value;
+    const opts = [];
+    for (let h = -12; h <= 14; h += 0.5) {
+      const s = h < 0 ? "−" : "+", a = Math.abs(h), lab = h === 0 ? "UTC" : `UTC${s}${String(Math.floor(a)).padStart(2, "0")}:${a % 1 ? "30" : "00"}`;
+      opts.push(`<option value="${h}">${lab}</option>`);
+    }
+    sel.innerHTML = opts.join("");
+    sel.value = v || "0";
+  }
+  const browserOffset = (iso) => { const d = new Date(iso.replace(" ", "T")); return Number.isNaN(+d) ? 0 : -d.getTimezoneOffset() / 60; };
+
+  function openNeeds(it, keep) {
+    Q.editing = it;
+    const f = $("needs"); f.hidden = false;
+    $("needs-title").textContent = t("needs.title", { name: it.name });
+    const p = it.params;
+    const local = p.utc && !it.src.time && it.meta.time && !it.meta.time.utc;
+    $("needs-lead").textContent = local ? t("needs.found", { t: p.utc.replace("T", " ").slice(0, 19), src: srcLabel(SRC(it.meta.time.source)) }) : t("needs.lead");
+    if (keep) return;
+    $("utc").value = p.utc ? p.utc.replace("T", " ").slice(0, 19) : "";
+    $("tz").value = local ? String(Math.round(browserOffset(p.utc) * 2) / 2) : "0";
+    const site = Number.isFinite(p.lat) ? p : Q.site || {};
+    $("lat").value = site.lat ?? ""; $("lon").value = site.lon ?? ""; $("elev").value = site.elev ?? 0;
+    $("exposure").value = p.exposure ?? "";
+    status("");
+    f.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  }
+  function closeNeeds() { Q.editing = null; $("needs").hidden = true; closeDtp(); }
+  $("needs-later").addEventListener("click", () => { closeNeeds(); const next = Q.items.find((x) => x.state === "needs" && x !== Q.editing); if (next) openNeeds(next); });
+
+  $("needs").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const it = Q.editing; if (!it) return;
+    for (const id of ["utc", "lat", "lon"]) if (!$(id).value) { $(id).focus(); return status(t("err.fill"), true); }
+    const tm = $("utc").value.trim().replace("Z", "").match(/^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2})(:\d{2}(\.\d+)?)?$/);
+    if (!tm || Number.isNaN(Date.parse(`${tm[1]}T${tm[2]}Z`))) { $("utc").focus(); return status(t("err.time"), true); }
+    const el = +($("elev").value || 0), [e0, e1] = S.cfg.elev_range;
+    if (!(el >= e0 && el <= e1)) { $("elev").focus(); return status(t("err.elev", { a: e0, b: e1 }), true); }
+    const lat = +$("lat").value, lon = +$("lon").value;
+    if (!(lat >= -90 && lat <= 90) || !(lon >= -180 && lon <= 360)) return status(t("err.latlon"), true);
+    // local clock -> UTC
+    const off = +$("tz").value;
+    const ms = Date.parse(`${tm[1]}T${tm[2]}${tm[3] || ":00"}Z`) - off * 3600e3;
+    const frac = tm[4] || "";
+    const utc = new Date(ms).toISOString().slice(0, 19) + frac;
+    it.params = { ...it.params, utc, lat, lon, elev: el, exposure: $("exposure").value ? +$("exposure").value : null };
+    it.src = { time: "user", site: "user" };
+    if ($("apply-all").checked) {
+      Q.site = { lat, lon, elev: el };
+      const wasLocal = it.meta.time && !it.meta.time.utc;
+      for (const x of Q.items) {
+        if (x === it || x.kind !== "file" || x.state === "running" || x.state === "done") continue;
+        if (!Number.isFinite(x.params.lat)) { Object.assign(x.params, Q.site); x.src.site = "user"; }
+        // camera-clock times of the other frames: same time zone
+        if (wasLocal && !x.src.time && x.meta.time && !x.meta.time.utc) {
+          const m = x.meta.time.iso.match(/^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(\.\d+)?/);
+          if (m) { x.params.utc = new Date(Date.parse(`${m[1]}Z`) - off * 3600e3).toISOString().slice(0, 19) + (m[2] || ""); x.src.time = "user"; }
+        }
+        if (x.state === "needs" && complete(x)) x.state = "queued";
+      }
+    }
+    it.err = null; it.state = "queued";
+    status(""); closeNeeds(); renderQueue(); Q.auto = true; schedule();
+    const next = Q.items.find((x) => x.state === "needs");
+    if (next) openNeeds(next);
+  });
+
   $("geo").addEventListener("click", () => {
-    if (!navigator.geolocation) return status("Geolocation is not available in this browser.", true);
+    if (!navigator.geolocation) return status(t("err.nogeo"), true);
     navigator.geolocation.getCurrentPosition((p) => {
       $("lat").value = p.coords.latitude.toFixed(5); $("lon").value = p.coords.longitude.toFixed(5);
       if (p.coords.altitude) $("elev").value = Math.round(p.coords.altitude);
-    }, () => status("Could not read your location.", true));
+    }, () => status(t("err.geo"), true));
   });
 
-  $("form").addEventListener("submit", async (e) => {
-    e.preventDefault();
-    if (!S.file) return status("Choose an image first.", true);
-    for (const id of ["utc", "lat", "lon"]) if (!$(id).value) { $(id).focus(); return status("Fill in the UTC time, latitude and longitude.", true); }
-    const tm = $("utc").value.trim().replace("Z", "").match(/^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2})(:\d{2}(\.\d+)?)?$/);
-    if (!tm || Number.isNaN(Date.parse(`${tm[1]}T${tm[2]}Z`))) { $("utc").focus(); return status("Write the UTC time as YYYY-MM-DD hh:mm:ss.", true); }
-    const el = +($("elev").value || 0), [e0, e1] = S.cfg?.elev_range || [-450, 6000];
-    if (!(el >= e0 && el <= e1)) { $("elev").focus(); return status(`The elevation must be between ${e0} and ${e1} m.`, true); }
-    const lat = +$("lat").value, lon = +$("lon").value;
-    if (!(lat >= -90 && lat <= 90) || !(lon >= -180 && lon <= 360)) return status("Latitude must be within ±90° and longitude within ±180°.", true);
-    const kw = ($("fwhm").value || "auto").trim().toLowerCase(), [k0, k1] = S.cfg?.fwhm_range || [1.5, 15];
-    if (kw !== "auto" && !(+kw >= k0 && +kw <= k1)) { $("fwhm").focus(); return status(`The detection kernel must be "auto" or between ${k0} and ${k1} px.`, true); }
-    const mt = +($("max-time").value || 40), mtx = S.cfg?.max_time || 180;
-    if (!(mt >= 10 && mt <= mtx)) { $("max-time").focus(); return status(`The search time budget must be between 10 and ${mtx} s.`, true); }
-    const bytes = new Uint8Array(await S.file.arrayBuffer());
-    if (bytes.length > S.cfg.max_mb * 1e6) return status(`The file is larger than ${S.cfg.max_mb} MB.`, true);
-    // memory guard: refuse what cannot fit in a tab, warn when the device reports little memory
-    const need = await estimateBytes(bytes, S.file.name), dev = navigator.deviceMemory;
-    if (need > 3.5e9) return status(`This image needs about ${(need / 1e9).toFixed(1)} GB of memory, more than a browser tab can use.`, true);
-    if (dev && need > dev * 1e9 * 0.5 && !confirm(`This image needs about ${(need / 1e9).toFixed(1)} GB of memory and this device reports ${dev} GB. The tab may run out of memory. Continue?`)) return;
-    const params = { utc: `${tm[1]}T${tm[2]}${tm[3] || ":00"}`, lat, lon, elev: el, exposure: $("exposure").value ? +$("exposure").value : null,
-                     max_time: mt, parity: $("parity").value, fwhm: kw === "auto" ? "auto" : +kw };
-    status(""); showProgress();
-    const name = S.file.name, log = [];
-    $("progress-title").textContent = `Calibrating ${name}`; $("cancel").hidden = false;
-    const t0 = performance.now();
-    const tick = setInterval(() => { $("progress-sub").textContent = `${fmt((performance.now() - t0) / 1000, 0)} s`; }, 500);
-    const end = () => { clearInterval(tick); $("cancel").hidden = true; S.cancel = null; };
-    S.cancel = startJob(name, bytes, params, {
-      log: (line) => { log.push(line); $("log").textContent = log.join("\n"); $("log").scrollTop = 1e9; },
-      done: (out) => { end(); loadResult(localSource(out), { log }); },
-      error: (kind, message) => { end(); failed({ kind, message }, { name }); },
-    });
-  });
-
+  // ---------------------------------------------------------------- showing a result
   /** blob URLs for the files of a job computed in this tab */
   function localSource(out) {
-    S.blobs.forEach((u) => URL.revokeObjectURL(u));
+    S.blobs.forEach((u) => URL.revokeObjectURL(u)); S.blobs = [];
     const mk = (data, type) => { const u = URL.createObjectURL(new Blob([data], { type })); S.blobs.push(u); return u; };
     const urls = { "display.jpg": mk(out.display, "image/jpeg"), "calibration.json": mk(out.calibration, "application/json"),
                    "pairs.csv": mk(out.pairs, "text/csv") };
     return { result: async () => out.result, url: (name) => urls[name], panel: async () => out.panel, local: true };
   }
-
-  // ---------------------------------------------------------------- progress
-  function showProgress() {
-    $("progress").hidden = false; $("spinner").className = "spinner"; $("new-1").hidden = true; $("cancel").hidden = true;
-    $("progress-title").textContent = "Waiting…"; $("progress-sub").textContent = ""; $("log").textContent = "";
-    $("progress").querySelector(".error-box")?.remove(); $("log").hidden = false;
-    $("form-card").hidden = true; $("viewer-wrap").hidden = true; $("results").hidden = true;
-    window.scrollTo({ top: 0 });
+  /** Show a finished item unless the user is looking at another result. */
+  function autoShow(it) { if (Q.auto || !Q.shown) { show(it); Q.auto = false; } }
+  function show(it, k = 0) {
+    Q.shown = it; renderQueue();
+    const out = it.kind === "group" ? it.outs[k] : it.out;
+    S.view = { it, k };
+    const tabs = $("frame-tabs");
+    tabs.hidden = it.kind !== "group";
+    if (it.kind === "group") {
+      tabs.innerHTML = it.outs.map((o, i) => `<button type="button" class="${i === k ? "sel" : ""}" data-k="${i}">${esc(o.result.original_name)}</button>`).join("");
+    }
+    loadResult(localSource(out), { log: it.log, example: it.example });
   }
-
-  function failed(err, s) {
-    $("spinner").className = "spinner stop"; $("new-1").hidden = false;
-    $("progress-title").textContent = err.kind === "calibration" ? "The image could not be calibrated"
-      : err.kind === "cancelled" ? "Cancelled" : err.kind === "input" ? "The file could not be read" : "Error";
-    $("progress-sub").textContent = s ? s.name : "";
-    const box = document.createElement("div"); box.className = "error-box";
-    box.innerHTML = `<b>${esc(err.message || "unknown error")}</b>` + (err.kind === "calibration" ? `<ul>
-      <li>Check the UTC time (not local time) and the coordinates (longitude east positive).</li>
-      <li>The frame must be a clear night image of most of the sky, with stars down to magnitude 4–5.</li>
-      <li>For mirrored images try the parity option; for blurred or bloated stars a wider detection kernel (e.g. 6 px).</li>
-      <li>Very large or star-poor images may need a longer time budget.</li></ul>` : "");
-    $("progress").appendChild(box);
-  }
-
-  $("cancel").addEventListener("click", () => {
-    if (S.cancel) S.cancel();
-    S.cancel = null; $("cancel").hidden = true;
-    failed({ kind: "cancelled", message: "Calibration cancelled." }, { name: S.file?.name || "" });
-  });
-
-  const newCalibration = () => {
-    if (S.cancel) { S.cancel(); S.cancel = null; }
-    history.replaceState(null, "", location.pathname + location.search);
-    $("form-card").hidden = false; $("progress").hidden = true; $("viewer-wrap").hidden = true; $("results").hidden = true;
+  $("frame-tabs").addEventListener("click", (e) => { const b = e.target.closest("button[data-k]"); if (b && S.view) show(S.view.it, +b.dataset.k); });
+  function hideResult() {
+    Q.shown = null; S.R = null; S.img = null; S.view = null;
+    $("viewer-wrap").hidden = true; $("results").hidden = true;
     S.charts.forEach((c) => c.dispose()); S.charts = [];
-  };
-  $("new-1").addEventListener("click", newCalibration);
-  $("new-2").addEventListener("click", newCalibration);
-  $("share").addEventListener("click", () => {
-    navigator.clipboard?.writeText(location.href).then(() => { $("share").textContent = "Link copied"; setTimeout(() => ($("share").textContent = "Copy link"), 1800); });
-  });
+  }
 
-  // ---------------------------------------------------------------- result
-  async function loadResult(src, s, wait) {
-    if (!s.example) $("progress-title").textContent = "Loading the result…";
+  function showHeader() {
+    const R = S.R, sm = R.summary, e = S.example;
+    $("result-title").textContent = e ? `${e.title} — ${e.place}` : R.original_name;
+    $("result-sub").textContent = t("res.sub", { t: R.frame.utc_mid.replace("T", " ").slice(0, 19), lat: fmt(R.site.lat, 4), lon: fmt(R.site.lon, 4), n: sm.n_pairs, m: fmt(sm.median_px) });
+    $("ex-meta").hidden = !e;
+    if (e) $("ex-meta").innerHTML = `<b>${esc(e.operator)}</b> · ${esc(e.site)} · ${esc(e.camera)}, ${esc(e.lens)} · ${esc(e.description)} `
+      + `${esc(t("examples.credit"))}: <a href="${esc(e.link)}" target="_blank" rel="noopener">${esc(e.source)}</a> (${esc(e.credit)}).`;
+    const j = R.joint;
+    $("expiry-note").hidden = false;
+    $("expiry-note").textContent = (j ? t("res.joint", { n: j.n_frames, p: j.n_pairs }) + " " : "") + t("res.local");
+  }
+
+  async function loadResult(src, s) {
     const R = await src.result();
-    if (wait) await wait;
-    S.R = R; S.model = new CameraModel(R.model); S.W = R.frame.width; S.H = R.frame.height;
+    S.R = R; S.model = new CameraModel(R.model); S.W = R.frame.width; S.H = R.frame.height; S.example = s.example;
     const img = new Image();
     img.onload = () => {
       S.img = img;
-      $("progress").hidden = true; $("viewer-wrap").hidden = false; $("results").hidden = false;
-      $("result-title").textContent = R.original_name;
-      const sm = R.summary;
-      const e = s.example;
-      $("result-title").textContent = e ? `${e.title} — ${e.place}` : R.original_name;
-      $("result-sub").innerHTML = esc(`${R.frame.utc_mid.replace("T", " ").slice(0, 19)} UTC (mid-exposure) · ${fmt(R.site.lat, 4)}°, ${fmt(R.site.lon, 4)}° · `
-        + `${sm.n_pairs} stars, median ${fmt(sm.median_px)} px`) + (e ? " · example" : "");
-      $("ex-meta").hidden = !e;
-      $("expiry-note").hidden = !!e;
-      if (!e) $("expiry-note").textContent = "Your image never left this computer. These results exist only in this tab: "
-        + "download what you need with the Export buttons.";
-      $("share").hidden = !e;
-      if (e) $("ex-meta").innerHTML = `<b>${esc(e.operator)}</b> · ${esc(e.site)} · ${esc(e.camera)}, ${esc(e.lens)} · ${esc(e.format)}, `
-        + `${esc(String(e.exposure))} s · ${esc(e.description)} Data: <a href="${esc(e.link)}" target="_blank" rel="noopener">${esc(e.source)}</a> (${esc(e.credit)}).`;
+      $("viewer-wrap").hidden = false; $("results").hidden = false;
+      showHeader();
       $("log-final").textContent = (s.log || []).join("\n");
-      const stem = (R.original_name || "frame").replace(/\.[^.]+(\.gz)?$/, "");
+      const stem = (R.original_name || "frame").replace(/\.[^.]+(\.gz|\.fz)?$/, "");
       $("exp-cal").href = src.url("calibration.json"); $("exp-cal").download = `${stem}_calibration.json`;
       $("exp-csv").href = src.url("pairs.csv"); $("exp-csv").download = `${stem}_pairs.csv`;
       S.panel = { src, stem };
       buildLayers(); resize(); fitView(); renderTables(); renderCharts();
+      $("viewer-wrap").scrollIntoView({ behavior: "smooth", block: "start" });
     };
     img.src = src.url("display.jpg");
   }
@@ -293,7 +468,7 @@ const CONFIG = { version: VERSION, max_mb: 2000, max_time: 180, default_time: 40
     const n = { pairs: S.R.layers.pairs.filter((p) => p.inlier).length, detections: S.R.frame.n_detections, catalog: S.R.layers.catalog.length,
                 constellations: S.R.layers.constellations.length };
     $("layer-list").innerHTML = LAYERS.map((l) => `<label class="layer"><input type="checkbox" data-l="${l.id}" ${ON[l.id] ? "checked" : ""}>`
-      + `<span class="sw" style="background:${l.color}"></span>${l.label}${n[l.id] !== undefined ? `<small>${n[l.id]}</small>` : ""}</label>`).join("");
+      + `<span class="sw" style="background:${l.color}"></span>${t("L." + l.id)}${n[l.id] !== undefined ? `<small>${n[l.id]}</small>` : ""}</label>`).join("");
     $("layer-list").querySelectorAll("input").forEach((el) => el.addEventListener("change", () => { ON[el.dataset.l] = el.checked; redraw(); }));
   }
   ["bright", "contrast"].forEach((id) => $(id).addEventListener("input", redraw));
@@ -411,15 +586,15 @@ const CONFIG = { version: VERSION, max_mb: 2000, max_time: 180, default_time: 40
       }
     }
     if (ON.cardinal) for (const c of L.cardinal) {
-      const [a, b] = T(c.x, c.y); text(c.text, a, b, c.text.length === 1 ? "#f4a948" : "rgba(244,169,72,0.7)", (c.text.length === 1 ? 16 : 11) * u);
+      const [a, b] = T(c.x, c.y); text(lang() === "es" ? c.text.replace("W", "O") : c.text, a, b, c.text.length === 1 ? "#f4a948" : "rgba(244,169,72,0.7)", (c.text.length === 1 ? 16 : 11) * u);
     }
     if (ON.markers) {
       const [zx, zy] = T(...R.markers.zenith), [cx, cy] = T(...R.markers.centre);
       ctx.strokeStyle = "#ff5c5c"; ctx.lineWidth = 1.6 * u; ctx.beginPath();
       ctx.moveTo(zx - 8 * u, zy); ctx.lineTo(zx + 8 * u, zy); ctx.moveTo(zx, zy - 8 * u); ctx.lineTo(zx, zy + 8 * u); ctx.stroke();
-      text("zenith", zx + 10 * u, zy - 10 * u, "#ff8a8a", 11 * u, "left");
+      text(t("v.zenith"), zx + 10 * u, zy - 10 * u, "#ff8a8a", 11 * u, "left");
       ctx.beginPath(); ctx.arc(cx, cy, 6 * u, 0, 2 * Math.PI); ctx.stroke();
-      text("optical centre", cx + 10 * u, cy + 12 * u, "#ff8a8a", 11 * u, "left");
+      text(t("v.centre"), cx + 10 * u, cy + 12 * u, "#ff8a8a", 11 * u, "left");
     }
     if (S.focus && !forExport) {
       const [a, b] = T(S.focus[0], S.focus[1]);
@@ -462,7 +637,7 @@ const CONFIG = { version: VERSION, max_mb: 2000, max_time: 180, default_time: 40
   function hover(e) {
     if (!S.R) return;
     const [sx, sy, x, y] = toImg(e);
-    if (x < 0 || y < 0 || x >= S.W || y >= S.H) { $("readout").textContent = "outside the image"; $("tip").hidden = true; return; }
+    if (x < 0 || y < 0 || x >= S.W || y >= S.H) { $("readout").textContent = t("v.outside"); $("tip").hidden = true; return; }
     const [[alt, az], zd] = S.model.unproject(x, y);
     $("readout").textContent = `x ${x.toFixed(1)}  y ${y.toFixed(1)}   alt ${alt.toFixed(2)}°  az ${az.toFixed(2)}°`;
     let best = null, bd = 12;
@@ -473,10 +648,10 @@ const CONFIG = { version: VERSION, max_mb: 2000, max_time: 180, default_time: 40
     if (best.pair) {
       const p = best.pair;
       tip.innerHTML = `<b>${esc(p.name || "HIP " + p.hip)}</b>${p.name ? ` · HIP ${p.hip}` : ""}<br>mag ${fmt(p.mag, 2)} · alt ${fmt(p.alt)}° · az ${fmt(p.az)}°<br>`
-        + `residual ${fmt(p.res)} px (Δx ${fmt(p.dx)}, Δy ${fmt(p.dy)})${p.inlier ? "" : "<br><i>rejected by the robust fit</i>"}`;
+        + `${t("v.residual")} ${fmt(p.res)} px (Δx ${fmt(p.dx)}, Δy ${fmt(p.dy)})${p.inlier ? "" : `<br><i>${t("v.rejected")}</i>`}`;
     } else {
       const s = best.star;
-      tip.innerHTML = `<b>${esc(s.name || "HIP " + s.hip)}</b>${s.name ? ` · HIP ${s.hip}` : ""}<br>mag ${fmt(s.mag, 2)} · alt ${fmt(s.alt)}° · az ${fmt(s.az)}°<br><i>catalogue position, not matched</i>`;
+      tip.innerHTML = `<b>${esc(s.name || "HIP " + s.hip)}</b>${s.name ? ` · HIP ${s.hip}` : ""}<br>mag ${fmt(s.mag, 2)} · alt ${fmt(s.alt)}° · az ${fmt(s.az)}°<br><i>${t("v.notmatched")}</i>`;
     }
     tip.hidden = false;
     const r = stage.getBoundingClientRect();
@@ -494,7 +669,7 @@ const CONFIG = { version: VERSION, max_mb: 2000, max_time: 180, default_time: 40
     ev.preventDefault();
     if (!S.panel) return;
     const label = $("exp-panel").textContent;
-    $("exp-panel").textContent = "Drawing…";
+    $("exp-panel").textContent = t("v.drawing");
     try { download(await svgToPng(await S.panel.src.panel()), `${S.panel.stem}_panel.png`); }
     catch (err) { status(err.message, true); }
     finally { $("exp-panel").textContent = label; }
@@ -502,7 +677,7 @@ const CONFIG = { version: VERSION, max_mb: 2000, max_time: 180, default_time: 40
 
   $("exp-all").addEventListener("click", () => {
     const out = { ...S.R }; delete out.layers;
-    out.pairs = S.R.layers.pairs; out.software = "ascal " + (S.cfg?.version || "");
+    out.pairs = S.R.layers.pairs; out.software = "ascal " + S.cfg.version;
     download(new Blob([JSON.stringify(out, null, 1)], { type: "application/json" }), stem() + "_results.json");
   });
   const stem = () => (S.R.original_name || "frame").replace(/\.[^.]+$/, "");
@@ -513,50 +688,52 @@ const CONFIG = { version: VERSION, max_mb: 2000, max_time: 180, default_time: 40
     const R = S.R, sm = R.summary, m = R.model, d = m.derived || {}, c = R.cascade || {}, a = c.accepted || {}, fr = R.frame;
     const scale = d.plate_scale_axis_arcmin_per_px;
     $("kpis").innerHTML = [
-      [sm.n_pairs, "matched stars"], [fmt(sm.median_px) + " px", `median residual (${fmt(sm.median_px * scale, 1)}′)`],
-      [fmt(sm.rms_px) + " px", "rms residual"], [Math.round(100 * sm.within_1px) + " %", "stars within 1 px"],
-      [fmt(d.total_tilt_deg, 2) + "°", "tilt of the camera"], [fmt(R.timings.total_s, 1) + " s", "processing time"],
+      [sm.n_pairs, t("k.stars")], [fmt(sm.median_px) + " px", t("k.median", { a: fmt(sm.median_px * scale, 1) })],
+      [fmt(sm.rms_px) + " px", t("k.rms")], [Math.round(100 * sm.within_1px) + " %", t("k.within")],
+      [fmt(d.total_tilt_deg, 2) + "°", t("k.tilt")], [fmt(R.timings.total_s, 1) + " s", t("k.time")],
     ].map(([v, l]) => `<div class="kpi"><b>${v}</b><span>${l}</span></div>`).join("");
 
     const row = (k, v, note) => `<tr><th>${k}</th><td class="num">${v}</td><td><small>${note || ""}</small></td></tr>`;
-    const prior = { "-0.03,0": "equisolid-like", "0.04,0": "stereographic-like", "0,0": "equidistant" }[(a.first_prior || []).join(",")] || (a.first_prior || []).join(", ");
-    const disc = { sky_disc: "detected sky disc", circumscribed: "circle circumscribed to the sensor", inscribed: "circle inscribed in the sensor", hough1: "Hough circle", hough2: "Hough circle" }[a.disc] || a.disc;
+    const prior = { "-0.03,0": t("prior.equisolid"), "0.04,0": t("prior.stereographic"), "0,0": t("prior.equidistant") }[(a.first_prior || []).join(",")] || (a.first_prior || []).join(", ");
+    const disc = a.disc ? t(`disc.${String(a.disc).replace(/\d+$/, "")}`) : "—";
+    const par = a.parity ? t(`par.${a.parity}`) : "";
     const tables = [
-      ["Camera model", [
-        row("Optical centre (x, y)", `${fmt(m.cx, 2)}, ${fmt(m.cy, 2)}`, "px" + (m.mirror ? ", in the un-mirrored frame" : "")),
-        row("Focal length f", fmt(m.f, 2), `px/rad (${fmt(d.focal_length_px_per_deg, 3)} px/°)`),
+      [t("t.model"), [
+        row(t("r.centre"), `${fmt(m.cx, 2)}, ${fmt(m.cy, 2)}`, m.mirror ? t("r.centreMirror") : t("r.centreNote")),
+        row(t("r.f"), fmt(m.f, 2), t("r.fNote", { a: fmt(d.focal_length_px_per_deg, 3) })),
         row("k₃", m.k && m.k.length ? m.k[0].toFixed(5) : "—", "r = f (θ + k₃θ³ + k₅θ⁵)"),
         row("k₅", m.k && m.k.length > 1 ? m.k[1].toFixed(5) : "—", ""),
-        row("Image rotation ψ", fmt(m.psi, 3), "°, azimuth of the image up direction"),
-        row("Tilt τx, τy", `${fmt(m.tau_x, 3)}, ${fmt(m.tau_y, 3)}`, "°"),
-        row("Total tilt", fmt(d.total_tilt_deg, 3), "° between optical axis and zenith"),
-        row("Decentering p₁, p₂", m.p ? `${m.p[0].toExponential(2)}, ${m.p[1].toExponential(2)}` : "—", m.p ? "" : "not fitted"),
-        row("Mirrored image", m.mirror ? "yes" : "no", ""),
-        row("Zenith at pixel", d.zenith_pixel ? `${fmt(d.zenith_pixel[0], 1)}, ${fmt(d.zenith_pixel[1], 1)}` : "—", ""),
-        row("Horizon radius", fmt(d.horizon_radius_px, 1), "px from the optical centre"),
-        row("Plate scale", `${fmt(scale, 3)} / ${fmt(d.plate_scale_horizon_arcmin_per_px, 3)}`, "′ per px, on the axis / at the horizon"),
+        row(t("r.psi"), fmt(m.psi, 3), t("r.psiNote")),
+        row(t("r.tau"), `${fmt(m.tau_x, 3)}, ${fmt(m.tau_y, 3)}`, "°"),
+        row(t("r.tilt"), fmt(d.total_tilt_deg, 3), t("r.tiltNote")),
+        row(t("r.dec"), m.p ? `${m.p[0].toExponential(2)}, ${m.p[1].toExponential(2)}` : "—", m.p ? "" : t("r.notFitted")),
+        row(t("r.mirror"), m.mirror ? t("r.yes") : t("r.no"), ""),
+        row(t("r.zenith"), d.zenith_pixel ? `${fmt(d.zenith_pixel[0], 1)}, ${fmt(d.zenith_pixel[1], 1)}` : "—", ""),
+        row(t("r.horizon"), fmt(d.horizon_radius_px, 1), t("r.horizonNote")),
+        row(t("r.scale"), `${fmt(scale, 3)} / ${fmt(d.plate_scale_horizon_arcmin_per_px, 3)}`, t("r.scaleNote")),
       ]],
-      ["Fit quality", [
-        row("Matched stars", sm.n_pairs, `of ${sm.n_candidates ?? "—"} candidate pairs, ${fr.n_detections} detections`),
-        row("Median residual", fmt(sm.median_px, 3), `px = ${fmt(sm.median_px * scale * 60, 0)}″ on the axis`),
-        row("RMS residual", fmt(sm.rms_px, 3), "px"),
-        row("90th percentile", fmt(sm.p90_px, 3), "px"),
-        row("Within 1 px", Math.round(100 * sm.within_1px) + " %", ""),
+      [t("t.quality"), [
+        row(t("r.matched"), sm.n_pairs, t("r.matchedNote", { a: sm.n_candidates ?? "—", b: fr.n_detections })),
+        row(t("r.median"), fmt(sm.median_px, 3), t("r.medianNote", { a: fmt(sm.median_px * scale * 60, 0) })),
+        row(t("r.rms"), fmt(sm.rms_px, 3), "px"),
+        row(t("r.p90"), fmt(sm.p90_px, 3), "px"),
+        row(t("r.within"), Math.round(100 * sm.within_1px) + " %", ""),
         ...(sm.bands || []).filter((b) => b.n && b.band !== "all").map((b) =>
-          row(`Altitude ${b.band}°`, `${fmt(b.median, 2)} px`, `${b.n} stars, p90 ${fmt(b.p90, 2)} px`)),
+          row(t("r.band", { a: b.band }), `${fmt(b.median, 2)} px`, t("r.bandNote", { a: b.n, b: fmt(b.p90, 2) }))),
       ]],
-      ["Frame and processing", [
-        row("Image", `${fr.width} × ${fr.height}`, "px"),
-        row("Mid-exposure", fr.utc_mid.replace("T", " ").replace("Z", "").slice(0, 19), `UTC, exposure ${fmt(fr.exposure_s, 1)} s`),
-        row("Site", `${fmt(R.site.lat, 5)}, ${fmt(R.site.lon, 5)}`, `° N, ° E · ${fmt(R.site.elev, 0)} m`),
-        row("Detections", fr.n_detections, `star FWHM ${fmt(fr.fwhm_measured, 2)} px, kernel ${fmt(fr.fwhm_kernel, 1)} px`),
-        row("Sky disc", fr.disc ? `${fr.disc[0]}, ${fr.disc[1]}; r ${fr.disc[2]}` : "—", "px"),
-        row("Accepted hypothesis", esc(disc || "—"), `${a.parity || ""} parity, ${prior} prior${a.detection ? `, detection repeated with a ${["", "1.5", "2"][a.detection]}× kernel` : ""}`),
-        row("Pose margin", a.margin ? "×" + fmt(a.margin, 1) : "—", "best pose against the next one"),
-        row("Pre-smoothing", fr.presmooth_sigma ? `σ ${fmt(fr.presmooth_sigma, 2)} px` : "no", "undersampled stars are smoothed"),
-        row("Tiles", fr.tiles && fr.tiles > 1 ? `${fr.tiles} × ${fr.tiles}` : "no", "parallel detection above 16 Mpx"),
-        row("Time", `${fmt(R.timings.total_s, 1)} s`, `${fmt(R.timings.detection_s, 1)} s detection + ${fmt(R.timings.calibration_s, 1)} s calibration`),
-        row("Refraction", "applied", "Saemundsson (1986), pressure from the elevation"),
+      [t("t.frame"), [
+        row(t("r.image"), `${fr.width} × ${fr.height}`, "px"),
+        row(t("r.mid"), fr.utc_mid.replace("T", " ").replace("Z", "").slice(0, 19), t("r.midNote", { a: fmt(fr.exposure_s, 1) })),
+        row(t("r.site"), `${fmt(R.site.lat, 5)}, ${fmt(R.site.lon, 5)}`, `° N, ° E · ${fmt(R.site.elev, 0)} m`),
+        ...(R.joint ? [row(t("r.frames"), R.joint.n_frames, esc(R.joint.frames.join(", ")))] : []),
+        row(t("r.detections"), fr.n_detections, t("r.detNote", { a: fmt(fr.fwhm_measured, 2), b: fmt(fr.fwhm_kernel, 1) })),
+        row(t("r.disc"), fr.disc ? `${fr.disc[0]}, ${fr.disc[1]}; r ${fr.disc[2]}` : "—", "px"),
+        row(t("r.hyp"), esc(disc), t("r.hypNote", { a: par, b: prior, c: a.detection ? t("r.hypDet", { a: ["", "1.5", "2"][a.detection] }) : "" })),
+        row(t("r.margin"), a.margin ? "×" + fmt(a.margin, 1) : "—", t("r.marginNote")),
+        row(t("r.smooth"), fr.presmooth_sigma ? `σ ${fmt(fr.presmooth_sigma, 2)} px` : t("r.no"), t("r.smoothNote")),
+        row(t("r.tiles"), fr.tiles && fr.tiles > 1 ? `${fr.tiles} × ${fr.tiles}` : t("r.no"), t("r.tilesNote")),
+        row(t("r.time"), `${fmt(R.timings.total_s, 1)} s`, t("r.timeNote", { a: fmt(R.timings.detection_s, 1), b: fmt(R.timings.calibration_s, 1) })),
+        row(t("r.refraction"), t("r.applied"), t("r.refractionNote")),
       ]],
     ];
     $("tables").innerHTML = tables.map(([h, rows]) => `<div class="table-card"><h3>${h}</h3><table>${rows.join("")}</table></div>`).join("");
@@ -565,21 +742,21 @@ const CONFIG = { version: VERSION, max_mb: 2000, max_time: 180, default_time: 40
   // ---------------------------------------------------------------- charts
   const AX = { axisLine: { lineStyle: { color: "#555c66" } }, splitLine: { lineStyle: { color: "rgba(255,255,255,0.07)" } },
                axisLabel: { color: "#aab0ba" }, nameTextStyle: { color: "#aab0ba" }, nameLocation: "middle" };
-  const BASE = { backgroundColor: "transparent", textStyle: { color: "#d6d9de", fontFamily: "system-ui, sans-serif" },
+  const BASE = () => ({ backgroundColor: "transparent", textStyle: { color: "#d6d9de", fontFamily: "system-ui, sans-serif" },
                  grid: { left: 62, right: 22, top: 48, bottom: 52 },
                  legend: { type: "scroll", top: 2, left: 4, right: 118, itemGap: 12, textStyle: { color: "#c6cad1", fontSize: 11 },
                            pageIconColor: "#f4a948", pageTextStyle: { color: "#aab0ba" } },
                  toolbox: { right: 4, top: 0, itemSize: 14, itemGap: 8, feature: { dataZoom: { title: { zoom: "zoom", back: "reset" } }, restore: { title: "restore" }, saveAsImage: { title: "save", backgroundColor: "#161b22" } }, iconStyle: { borderColor: "#8b8d97" } },
                  dataZoom: [{ type: "inside", xAxisIndex: 0, filterMode: "none" }, { type: "inside", yAxisIndex: 0, filterMode: "none" }],
-                 animation: false };
-  const starTip = (p) => `<b>${esc(p.name || "HIP " + p.hip)}</b><br>mag ${fmt(p.mag)} · alt ${fmt(p.alt)}° · az ${fmt(p.az)}°<br>residual ${fmt(p.res)} px`;
+                 animation: false });
+  const starTip = (p) => `<b>${esc(p.name || "HIP " + p.hip)}</b><br>mag ${fmt(p.mag)} · alt ${fmt(p.alt)}° · az ${fmt(p.az)}°<br>${t("v.residual")} ${fmt(p.res)} px`;
 
   function chart(title, note, option, onClick) {
     const card = document.createElement("div"); card.className = "chart-card";
     card.innerHTML = `<h3>${title}</h3><p>${note}</p><div class="chart"></div>`;
     $("charts").appendChild(card);
     const ch = echarts.init(card.querySelector(".chart"), null, { renderer: "canvas" });
-    ch.setOption(Object.assign({}, BASE, option));
+    ch.setOption(Object.assign(BASE(), option));
     if (onClick) ch.on("click", onClick);
     S.charts.push(ch);
     if (window.ResizeObserver) new ResizeObserver(() => ch.resize()).observe(card.querySelector(".chart"));
@@ -588,91 +765,91 @@ const CONFIG = { version: VERSION, max_mb: 2000, max_time: 180, default_time: 40
   const clickPair = (e) => focusPair(e.data && e.data.p);
 
   function renderCharts() {
-    if (!window.echarts) { $("charts").innerHTML = '<p class="muted">The charts library could not be loaded.</p>'; return; }
+    if (!window.echarts) { $("charts").innerHTML = `<p class="muted">${t("c.nolib")}</p>`; return; }
     $("charts").innerHTML = ""; S.charts.forEach((c) => c.dispose()); S.charts = [];
     const R = S.R, P = R.layers.pairs, inl = P.filter((p) => p.inlier), out = P.filter((p) => !p.inlier), C = R.curves, m = R.model;
     const pt = (p, x, y) => ({ value: [x, y], p });
     const tipItem = { trigger: "item", formatter: (e) => (e.data && e.data.p ? starTip(e.data.p) : `${e.seriesName}: ${e.value.map((v) => fmt(v, 2)).join(", ")}`) };
-    const curve = (name, ys, color, dash) => ({ name, type: "line", showSymbol: false, data: C.theta_deg.map((t, i) => (ys[i] == null ? null : [ys[i], 90 - t])).filter(Boolean),
-      lineStyle: { color, width: name === "model" ? 2 : 1.2, type: dash ? "dashed" : "solid" }, itemStyle: { color }, z: name === "model" ? 5 : 2, tooltip: { show: false } });
+    const curve = (name, ys, color, dash, main) => ({ name, type: "line", showSymbol: false, data: C.theta_deg.map((th, i) => (ys[i] == null ? null : [ys[i], 90 - th])).filter(Boolean),
+      lineStyle: { color, width: main ? 2 : 1.2, type: dash ? "dashed" : "solid" }, itemStyle: { color }, z: main ? 5 : 2, tooltip: { show: false } });
     const rmax = m.derived.horizon_radius_px * 1.08;
 
-    chart("Projection: altitude vs radius", "Altitude in the camera frame (tilt removed) against distance to the optical centre, for the fitted model, the ideal fisheye projections with the same focal length, and the matched stars.", {
+    chart(t("c.proj"), t("c.projNote"), {
       tooltip: tipItem,
-      xAxis: { ...AX, type: "value", name: "distance to the optical centre (px)", nameGap: 30, min: 0, max: Math.ceil(rmax / 100) * 100 },
-      yAxis: { ...AX, type: "value", name: "altitude in the camera frame (°)", nameGap: 40, min: 0, max: 90 },
+      xAxis: { ...AX, type: "value", name: t("c.projX"), nameGap: 30, min: 0, max: Math.ceil(rmax / 100) * 100 },
+      yAxis: { ...AX, type: "value", name: t("c.projY"), nameGap: 40, min: 0, max: 90 },
       series: [
-        { name: "matched stars", type: "scatter", symbolSize: 4, data: inl.map((p) => pt(p, p.r, p.alt_cam)), itemStyle: { color: "#4da3ff", opacity: 0.6 }, z: 3 },
-        curve("model", C.model, "#ff6b4a"), curve("equidistant", C.equidistant, "#9aa3ad", true), curve("equisolid", C.equisolid, "#6ee7b7", true),
+        { name: t("s.matched"), type: "scatter", symbolSize: 4, data: inl.map((p) => pt(p, p.r, p.alt_cam)), itemStyle: { color: "#4da3ff", opacity: 0.6 }, z: 3 },
+        curve(t("s.model"), C.model, "#ff6b4a", false, true), curve(t("prior.equidistant"), C.equidistant, "#9aa3ad", true), curve("equisolid", C.equisolid, "#6ee7b7", true),
         curve("stereographic", C.stereographic, "#c4b5fd", true),
       ] }, clickPair);
 
     const bands = (R.summary.bands || []).filter((b) => b.n && b.band !== "all");
     const bandMid = bands.map((b) => { const [lo, hi] = b.band.split("-").map(Number); return [(lo + hi) / 2, b.median]; });
     const top = Math.max(2.5, percentile(inl.map((p) => p.res), 98) * 1.25);
-    chart("Residual vs altitude", "Distance between detected and predicted position of each star. The lowest altitudes are limited by the detections (extinction, small plate scale, edge of the field).", {
+    chart(t("c.resAlt"), t("c.resAltNote"), {
       tooltip: tipItem,
-      xAxis: { ...AX, type: "value", name: "altitude (°)", nameGap: 30, min: 0, max: 90 },
-      yAxis: { ...AX, type: "value", name: "residual (px)", nameGap: 40, min: 0, max: +top.toFixed(1) },
+      xAxis: { ...AX, type: "value", name: t("c.alt"), nameGap: 30, min: 0, max: 90 },
+      yAxis: { ...AX, type: "value", name: t("c.res"), nameGap: 40, min: 0, max: +top.toFixed(1) },
       series: [
-        { name: "matched", type: "scatter", symbolSize: 4, data: inl.map((p) => pt(p, p.alt, p.res)), itemStyle: { color: "#4da3ff", opacity: 0.65 } },
-        { name: "rejected", type: "scatter", symbol: "diamond", symbolSize: 6, data: out.map((p) => pt(p, p.alt, Math.min(p.res, top))), itemStyle: { color: "#f87171", opacity: 0.8 } },
-        { name: "median per band", type: "line", data: bandMid, lineStyle: { color: "#f4a948", width: 2 }, itemStyle: { color: "#f4a948" }, symbolSize: 7,
-          tooltip: { formatter: (e) => `median ${fmt(e.value[1])} px at ${e.value[0]}°` } },
+        { name: t("s.matched2"), type: "scatter", symbolSize: 4, data: inl.map((p) => pt(p, p.alt, p.res)), itemStyle: { color: "#4da3ff", opacity: 0.65 } },
+        { name: t("s.rejected"), type: "scatter", symbol: "diamond", symbolSize: 6, data: out.map((p) => pt(p, p.alt, Math.min(p.res, top))), itemStyle: { color: "#f87171", opacity: 0.8 } },
+        { name: t("s.bandMedian"), type: "line", data: bandMid, lineStyle: { color: "#f4a948", width: 2 }, itemStyle: { color: "#f4a948" }, symbolSize: 7,
+          tooltip: { formatter: (e) => `${fmt(e.value[1])} px @ ${e.value[0]}°` } },
       ] }, clickPair);
 
     const k = 100;
-    chart("Residual vectors on the sensor", `Each arrow goes from the predicted to the detected position, magnified ×${k} and coloured by the residual. Systematic patterns would reveal a missing term of the model.`, {
+    chart(t("c.vec"), t("c.vecNote", { k }), {
       tooltip: tipItem, grid: { left: 62, right: 70, top: 48, bottom: 52 },
       xAxis: { ...AX, type: "value", name: "x (px)", nameGap: 30, min: 0, max: R.frame.width },
       yAxis: { ...AX, type: "value", name: "y (px)", nameGap: 44, min: 0, max: R.frame.height, inverse: true },
       visualMap: { type: "continuous", min: 0, max: +top.toFixed(1), dimension: 2, seriesIndex: [1], right: 4, top: 50, itemHeight: 140, calculable: false,
                    inRange: { color: RAMP }, textStyle: { color: "#aab0ba" }, text: ["px", ""] },
       series: [
-        { name: "residual", type: "lines", coordinateSystem: "cartesian2d", polyline: false, silent: true, symbol: ["none", "arrow"], symbolSize: 6,
+        { name: t("v.residual"), type: "lines", coordinateSystem: "cartesian2d", polyline: false, silent: true, symbol: ["none", "arrow"], symbolSize: 6,
           data: inl.map((p) => ({ coords: [[p.xp, p.yp], [p.xp + p.dx * k, p.yp + p.dy * k]], lineStyle: { color: ramp(p.res / top) } })), lineStyle: { width: 1.3, opacity: 0.95 } },
-        { name: "stars", type: "scatter", symbolSize: 3, data: inl.map((p) => ({ value: [p.xp, p.yp, p.res], p })) },
+        { name: t("c.stars"), type: "scatter", symbolSize: 3, data: inl.map((p) => ({ value: [p.xp, p.yp, p.res], p })) },
       ] }, clickPair);
 
     const bins = []; const bw = 0.1, nb = Math.ceil(top / bw);
     for (let i = 0; i < nb; i++) bins.push([+(i * bw + bw / 2).toFixed(2), 0]);
     inl.forEach((p) => { const i = Math.min(nb - 1, Math.floor(p.res / bw)); bins[i][1]++; });
-    chart("Residual distribution", `Histogram of the residuals of the matched stars (bins of ${bw} px); the dashed line is the median.`, {
-      tooltip: { trigger: "axis", formatter: (e) => `${fmt(e[0].value[0] - bw / 2, 1)}–${fmt(e[0].value[0] + bw / 2, 1)} px: ${e[0].value[1]} stars` },
-      xAxis: { ...AX, type: "value", name: "residual (px)", nameGap: 30, min: 0, max: +top.toFixed(1) },
-      yAxis: { ...AX, type: "value", name: "stars", nameGap: 40 },
-      series: [{ name: "stars", type: "bar", data: bins, barWidth: "90%", itemStyle: { color: "#4da3ff" },
-                 markLine: { silent: true, symbol: "none", lineStyle: { color: "#f4a948", type: "dashed" }, label: { color: "#f4a948", formatter: `median ${fmt(R.summary.median_px)} px` },
+    chart(t("c.hist"), t("c.histNote", { a: bw }), {
+      tooltip: { trigger: "axis", formatter: (e) => `${fmt(e[0].value[0] - bw / 2, 1)}–${fmt(e[0].value[0] + bw / 2, 1)} px: ${e[0].value[1]} ${t("c.stars")}` },
+      xAxis: { ...AX, type: "value", name: t("c.res"), nameGap: 30, min: 0, max: +top.toFixed(1) },
+      yAxis: { ...AX, type: "value", name: t("c.stars"), nameGap: 40 },
+      series: [{ name: t("c.stars"), type: "bar", data: bins, barWidth: "90%", itemStyle: { color: "#4da3ff" },
+                 markLine: { silent: true, symbol: "none", lineStyle: { color: "#f4a948", type: "dashed" }, label: { color: "#f4a948", formatter: `${fmt(R.summary.median_px)} px` },
                              data: [{ xAxis: R.summary.median_px }] } }] });
 
-    chart("Residual components", "Δx and Δy of every matched star (detected minus predicted). The circle marks 1 px. A shifted cloud would mean a timing or position error.", {
+    chart(t("c.comp"), t("c.compNote"), {
       tooltip: tipItem,
       xAxis: { ...AX, type: "value", name: "Δx (px)", nameGap: 30, min: -2.5, max: 2.5 },
       yAxis: { ...AX, type: "value", name: "Δy (px)", nameGap: 40, min: -2.5, max: 2.5 },
       series: [
-        { name: "matched", type: "scatter", symbolSize: 4, data: inl.map((p) => pt(p, p.dx, p.dy)), itemStyle: { color: "#4da3ff", opacity: 0.6 } },
+        { name: t("s.matched2"), type: "scatter", symbolSize: 4, data: inl.map((p) => pt(p, p.dx, p.dy)), itemStyle: { color: "#4da3ff", opacity: 0.6 } },
         { name: "1 px", type: "line", showSymbol: false, silent: true, data: Array.from({ length: 73 }, (_, i) => [Math.cos(i * 5 * DEG), Math.sin(i * 5 * DEG)]), lineStyle: { color: "#f4a948", type: "dashed" }, tooltip: { show: false } },
       ] }, clickPair);
 
-    chart("Residual vs magnitude", "Bright stars are often saturated and faint ones noisy; both show here.", {
+    chart(t("c.mag"), t("c.magNote"), {
       tooltip: tipItem,
-      xAxis: { ...AX, type: "value", name: "Hipparcos magnitude", nameGap: 30, scale: true },
-      yAxis: { ...AX, type: "value", name: "residual (px)", nameGap: 40, min: 0, max: +top.toFixed(1) },
-      series: [{ name: "matched", type: "scatter", symbolSize: 4, data: inl.map((p) => pt(p, p.mag, p.res)), itemStyle: { color: "#4da3ff", opacity: 0.65 } }] }, clickPair);
+      xAxis: { ...AX, type: "value", name: t("c.magX"), nameGap: 30, scale: true },
+      yAxis: { ...AX, type: "value", name: t("c.res"), nameGap: 40, min: 0, max: +top.toFixed(1) },
+      series: [{ name: t("s.matched2"), type: "scatter", symbolSize: 4, data: inl.map((p) => pt(p, p.mag, p.res)), itemStyle: { color: "#4da3ff", opacity: 0.65 } }] }, clickPair);
 
-    chart("Plate scale", "Arcminutes per pixel along the radius and across it, from the zenith of the camera to its horizon.", {
+    chart(t("c.scale"), t("c.scaleNote"), {
       tooltip: { trigger: "axis", valueFormatter: (v) => fmt(v, 3) + "′/px" },
-      xAxis: { ...AX, type: "value", name: "zenith distance in the camera frame (°)", nameGap: 30, min: 0, max: 95 },
-      yAxis: { ...AX, type: "value", name: "arcmin per pixel", nameGap: 40, scale: true },
+      xAxis: { ...AX, type: "value", name: t("c.scaleX"), nameGap: 30, min: 0, max: 95 },
+      yAxis: { ...AX, type: "value", name: t("c.scaleY"), nameGap: 40, scale: true },
       series: [
-        { name: "radial", type: "line", showSymbol: false, data: C.theta_deg.map((t, i) => [t, C.scale_radial[i]]), lineStyle: { color: "#ff6b4a", width: 2 }, itemStyle: { color: "#ff6b4a" } },
-        { name: "tangential", type: "line", showSymbol: false, data: C.theta_deg.map((t, i) => [t, C.scale_tangential[i]]), lineStyle: { color: "#4da3ff", width: 2 }, itemStyle: { color: "#4da3ff" } },
+        { name: t("s.radial"), type: "line", showSymbol: false, data: C.theta_deg.map((th, i) => [th, C.scale_radial[i]]), lineStyle: { color: "#ff6b4a", width: 2 }, itemStyle: { color: "#ff6b4a" } },
+        { name: t("s.tangential"), type: "line", showSymbol: false, data: C.theta_deg.map((th, i) => [th, C.scale_tangential[i]]), lineStyle: { color: "#4da3ff", width: 2 }, itemStyle: { color: "#4da3ff" } },
       ] });
 
-    chart("Residuals by altitude band", "Median and 90th percentile of the residual in each altitude band; the number of stars is in the tooltip.", {
-      tooltip: { trigger: "axis", formatter: (e) => { const b = bands[e[0].dataIndex]; return `${b.band}°: ${b.n} stars<br>median ${fmt(b.median)} px · p90 ${fmt(b.p90)} px · ${Math.round(100 * b.within_1px)} % within 1 px`; } },
-      xAxis: { ...AX, type: "category", name: "altitude band (°)", nameGap: 30, data: bands.map((b) => b.band) },
-      yAxis: { ...AX, type: "value", name: "residual (px)", nameGap: 40 },
+    chart(t("c.bands"), t("c.bandsNote"), {
+      tooltip: { trigger: "axis", formatter: (e) => { const b = bands[e[0].dataIndex]; return `${b.band}°: ${b.n} ${t("c.stars")}<br>median ${fmt(b.median)} px · p90 ${fmt(b.p90)} px · ${Math.round(100 * b.within_1px)} % < 1 px`; } },
+      xAxis: { ...AX, type: "category", name: t("c.bandsX"), nameGap: 30, data: bands.map((b) => b.band) },
+      yAxis: { ...AX, type: "value", name: t("c.res"), nameGap: 40 },
       dataZoom: [],
       series: [
         { name: "median", type: "bar", data: bands.map((b) => b.median), itemStyle: { color: "#4da3ff" } },
@@ -682,9 +859,9 @@ const CONFIG = { version: VERSION, max_mb: 2000, max_time: 180, default_time: 40
   }
 
   const RAMP = ["#2563eb", "#22d3ee", "#facc15", "#f43f5e"];
-  function ramp(t) {
-    t = Math.max(0, Math.min(1, t)) * (RAMP.length - 1);
-    const i = Math.min(RAMP.length - 2, Math.floor(t)), f = t - i;
+  function ramp(x) {
+    x = Math.max(0, Math.min(1, x)) * (RAMP.length - 1);
+    const i = Math.min(RAMP.length - 2, Math.floor(x)), f = x - i;
     const c = (h) => [1, 3, 5].map((j) => parseInt(h.slice(j, j + 2), 16));
     const a = c(RAMP[i]), b = c(RAMP[i + 1]);
     return `rgb(${a.map((v, j) => Math.round(v + (b[j] - v) * f)).join(",")})`;
@@ -692,14 +869,15 @@ const CONFIG = { version: VERSION, max_mb: 2000, max_time: 180, default_time: 40
 
   function percentile(a, q) { if (!a.length) return 0; const s = a.slice().sort((x, y) => x - y); return s[Math.min(s.length - 1, Math.floor((q / 100) * s.length))]; }
 
-  // ---------------------------------------------------------------- date-time picker (UTC)
+  // ---------------------------------------------------------------- date-time picker
   const DTP = { open: false, y: 0, m: 0, sel: null, hh: 0, mm: 0, ss: 0 };
-  const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
   const pad = (n) => String(n).padStart(2, "0");
+  const monthNames = () => Array.from({ length: 12 }, (_, i) => new Intl.DateTimeFormat(lang(), { month: "long", timeZone: "UTC" }).format(new Date(Date.UTC(2020, i, 1))));
+  const dayNames = () => Array.from({ length: 7 }, (_, i) => new Intl.DateTimeFormat(lang(), { weekday: "short", timeZone: "UTC" }).format(new Date(Date.UTC(2024, 0, 1 + i))).slice(0, 2));
 
   function readField() {
-    const t = $("utc").value.trim().replace("Z", "").match(/^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{2}):(\d{2})(?::(\d{2}))?)?/);
-    if (t) return { y: +t[1], m: +t[2] - 1, d: +t[3], hh: +(t[4] || 0), mm: +(t[5] || 0), ss: +(t[6] || 0) };
+    const m = $("utc").value.trim().replace("Z", "").match(/^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{2}):(\d{2})(?::(\d{2}))?)?/);
+    if (m) return { y: +m[1], m: +m[2] - 1, d: +m[3], hh: +(m[4] || 0), mm: +(m[5] || 0), ss: +(m[6] || 0) };
     const n = new Date();
     return { y: n.getUTCFullYear(), m: n.getUTCMonth(), d: n.getUTCDate(), hh: 0, mm: 0, ss: 0, empty: true };
   }
@@ -710,9 +888,9 @@ const CONFIG = { version: VERSION, max_mb: 2000, max_time: 180, default_time: 40
       + (keep && +keep[1].slice(1) === DTP.ss ? keep[2] : "");
   }
   function dial(id, label, max) {
-    return `<div class="dial"><button type="button" data-d="${id}" data-s="1" aria-label="${label} up">▲</button>`
+    return `<div class="dial"><button type="button" data-d="${id}" data-s="1" aria-label="${label} +">▲</button>`
       + `<input type="text" inputmode="numeric" maxlength="2" id="dtp-${id}" aria-label="${label}" value="${pad(DTP[id])}" data-max="${max}">`
-      + `<button type="button" data-d="${id}" data-s="-1" aria-label="${label} down">▼</button><small>${label}</small></div>`;
+      + `<button type="button" data-d="${id}" data-s="-1" aria-label="${label} −">▼</button><small>${label}</small></div>`;
   }
   function renderDtp() {
     const el = $("dtp"), first = new Date(Date.UTC(DTP.y, DTP.m, 1)), start = (first.getUTCDay() + 6) % 7;
@@ -724,20 +902,20 @@ const CONFIG = { version: VERSION, max_mb: 2000, max_time: 180, default_time: 40
         d.toISOString().slice(0, 10) === today.toISOString().slice(0, 10) ? "today" : ""].join(" ");
       cells.push(`<button type="button" class="${cls}" data-ymd="${d.toISOString().slice(0, 10)}">${d.getUTCDate()}</button>`);
     }
-    el.innerHTML = `<div class="dtp-head"><button type="button" data-nav="-1" aria-label="Previous month">‹</button>
-        <select id="dtp-month" aria-label="Month">${MONTHS.map((n, i) => `<option value="${i}" ${i === DTP.m ? "selected" : ""}>${n}</option>`).join("")}</select>
-        <input type="number" id="dtp-year" aria-label="Year" min="1990" max="2100" value="${DTP.y}">
-        <button type="button" data-nav="1" aria-label="Next month">›</button></div>
-      <div class="dtp-grid">${["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"].map((d) => `<span class="dow">${d}</span>`).join("")}${cells.join("")}</div>
-      <div class="dtp-time">${dial("hh", "hour", 23)}<span class="sep">:</span>${dial("mm", "min", 59)}<span class="sep">:</span>${dial("ss", "sec", 59)}</div>
-      <div class="dtp-foot"><button type="button" id="dtp-now">Now (UTC)</button><button type="button" id="dtp-done" class="primary">Done</button></div>`;
+    el.innerHTML = `<div class="dtp-head"><button type="button" data-nav="-1">‹</button>
+        <select id="dtp-month">${monthNames().map((n, i) => `<option value="${i}" ${i === DTP.m ? "selected" : ""}>${n}</option>`).join("")}</select>
+        <input type="number" id="dtp-year" min="1990" max="2100" value="${DTP.y}">
+        <button type="button" data-nav="1">›</button></div>
+      <div class="dtp-grid">${dayNames().map((d) => `<span class="dow">${d}</span>`).join("")}${cells.join("")}</div>
+      <div class="dtp-time">${dial("hh", "h", 23)}<span class="sep">:</span>${dial("mm", "min", 59)}<span class="sep">:</span>${dial("ss", "s", 59)}</div>
+      <div class="dtp-foot"><button type="button" id="dtp-now">${t("dtp.now")}</button><button type="button" id="dtp-done" class="primary">${t("dtp.done")}</button></div>`;
   }
   function openDtp() {
     const f = readField();
     Object.assign(DTP, { open: true, y: f.y, m: f.m, hh: f.hh, mm: f.mm, ss: f.ss, sel: f.empty ? null : { y: f.y, m: f.m, d: f.d } });
     renderDtp(); $("dtp").hidden = false;
   }
-  const closeDtp = () => { DTP.open = false; $("dtp").hidden = true; };
+  function closeDtp() { DTP.open = false; $("dtp").hidden = true; }
   function setDial(id, v) {
     const max = id === "hh" ? 23 : 59;
     DTP[id] = ((Math.round(v) % (max + 1)) + max + 1) % (max + 1);
@@ -751,7 +929,7 @@ const CONFIG = { version: VERSION, max_mb: 2000, max_time: 180, default_time: 40
     if (b.dataset.nav) { DTP.m += +b.dataset.nav; if (DTP.m < 0) { DTP.m = 11; DTP.y--; } if (DTP.m > 11) { DTP.m = 0; DTP.y++; } renderDtp(); }
     else if (b.dataset.ymd) { const [y, m, d] = b.dataset.ymd.split("-").map(Number); DTP.sel = { y, m: m - 1, d }; DTP.y = y; DTP.m = m - 1; writeField(); renderDtp(); }
     else if (b.dataset.d) setDial(b.dataset.d, DTP[b.dataset.d] + +b.dataset.s);
-    else if (b.id === "dtp-now") { const n = new Date(); DTP.sel = { y: n.getUTCFullYear(), m: n.getUTCMonth(), d: n.getUTCDate() }; DTP.y = DTP.sel.y; DTP.m = DTP.sel.m; DTP.hh = n.getUTCHours(); DTP.mm = n.getUTCMinutes(); DTP.ss = n.getUTCSeconds(); writeField(); renderDtp(); }
+    else if (b.id === "dtp-now") { const n = new Date(); DTP.sel = { y: n.getUTCFullYear(), m: n.getUTCMonth(), d: n.getUTCDate() }; DTP.y = DTP.sel.y; DTP.m = DTP.sel.m; DTP.hh = n.getUTCHours(); DTP.mm = n.getUTCMinutes(); DTP.ss = n.getUTCSeconds(); $("tz").value = "0"; writeField(); renderDtp(); }
     else if (b.id === "dtp-done") closeDtp();
   });
   $("dtp").addEventListener("change", (e) => {

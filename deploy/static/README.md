@@ -20,12 +20,14 @@ From `ts/` (Node ≥ 26):
 
 ```bash
 npm ci
-node web/scripts/precompute.ts --sources /path/to/images     # examples -> web/public/examples/ (not in git)
+node web/scripts/precompute.ts --sources /path/to/images     # 4 example frames -> web/public/examples/ (not in git)
 npm run web:build                                           # -> web/dist/
 node bench/smoke.ts --only zro                              # optional: serves dist/ under /ascal/ and calibrates
 ```
 
-`precompute.ts` reads `examples/web/examples.json` and calibrates each example with the same code the browser runs.
+`precompute.ts` copies the four example frames listed in `examples/web/examples.json` (ZRO, DFN, FRIPON Cardiff and
+Honiton; the DFN raw frame converted to JPEG), checks that each calibrates and makes the thumbnails; the page
+calibrates them live.
 Apart from ZRO the example frames belong to other networks and are deployed, not committed (see the licences in
 `examples/web/examples.json`).
 
@@ -35,7 +37,7 @@ Apart from ZRO the example frames belong to other networks and are deployed, not
 | --- | --- | --- |
 | `index.html` | the page | revalidate on every visit |
 | `assets/*-<hash>.{js,css,wasm}` | app, workers, JPEG and RAW codecs (about 1.9 MB, 1 MB gzipped) | one year, immutable |
-| `examples/` | precomputed examples (`examples.json`, one folder per example) | short |
+| `examples/` | example frames and thumbnails (`examples.json`, one folder per example, about 15 MB) | short |
 | `favicon.svg`, `logo.svg` | icons | short |
 
 ECharts is loaded from the jsDelivr CDN, as in the Python service.

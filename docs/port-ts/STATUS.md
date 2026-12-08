@@ -394,3 +394,6 @@ Both are harmless and were left as they are (PLAN §0 rule 1):
 - 2026-12-08 — Phase 11: `.fz` reading (`io/src/fitsz.ts`), libjpeg-turbo in the LibRaw build, six more raw
   extensions, raw sample check against rawpy (28/28 identical); statistical gate surveyed and not implemented.
 - 2026-12-08 — Statistical gate dropped (Xuan).
+- 2026-12-08 — Page design (Xuan): landing, calibration and About views, English/Spanish, a queue of frames with the
+  site and time read from FITS/EXIF/GPS (`io/src/meta.ts`), calibration together (`runJointJob`), four live examples
+  (ZRO, DFN converted to JPEG, FRIPON Cardiff and Honiton). Checked in Chrome; calibration results unchanged.

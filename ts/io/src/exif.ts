@@ -8,8 +8,8 @@
  */
 import { type Fields, fromFields, type Instant } from "@ascal/core/time";
 
-type Value = number | string | number[] | null;
-type Ifd = Map<number, Value>;
+export type Value = number | string | number[] | null;
+export type Ifd = Map<number, Value>;
 
 export interface Exif {
   exposure_s?: number;
@@ -34,18 +34,23 @@ const TYPE_SIZE: Record<number, number> = {
   13: 4,
 };
 
-class Tiff {
+// TIFF variants with another magic number (Olympus ORF "IIRO" / "IISR", Panasonic RW2 "IIU\0"): read by meta.ts only
+const RAW_MAGIC = [0x4f52, 0x5352, 0x55];
+
+export class Tiff {
   readonly v: DataView;
   readonly le: boolean;
   readonly base: number;
 
-  constructor(bytes: Uint8Array, base: number) {
+  /** `rawMagic`: also accept the magic numbers of TIFF-like raw formats (readExif does not, as Pillow). */
+  constructor(bytes: Uint8Array, base: number, rawMagic = false) {
     this.v = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
     this.base = base;
     const bo = String.fromCharCode(bytes[base], bytes[base + 1]);
     if (bo !== "II" && bo !== "MM") throw new Error("not a TIFF header");
     this.le = bo === "II";
-    if (this.u16(base + 2) !== 42) throw new Error("not a classic TIFF");
+    const magic = this.u16(base + 2);
+    if (magic !== 42 && !(rawMagic && RAW_MAGIC.includes(magic))) throw new Error("not a classic TIFF");
   }
 
   u16(o: number): number {
@@ -135,7 +140,7 @@ class Tiff {
 }
 
 /** Offset of the TIFF header holding the EXIF data, or -1. */
-function exifTiffOffset(bytes: Uint8Array): number {
+export function exifTiffOffset(bytes: Uint8Array): number {
   // JPEG: the first APP1 segment that starts with "Exif\0\0"
   if (bytes[0] === 0xff && bytes[1] === 0xd8) {
     let p = 2;

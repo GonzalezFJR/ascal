@@ -5,7 +5,7 @@
  */
 
 import { VERSION } from "@ascal/core";
-import { CalibrationError, calibrate } from "@ascal/core/calibrate";
+import { CalibrationError, CalibrationResult, calibrate } from "@ascal/core/calibrate";
 import * as config from "@ascal/core/config";
 import { detectFrame, detectFrameAsync, type Frame } from "@ascal/core/detect/frame";
 import type { Detections, DetectOptions, TileJob } from "@ascal/core/detect/stars";
@@ -221,6 +221,79 @@ export interface JobOptions {
   displayPx?: number;
 }
 
+interface Prepared {
+  frame: Frame;
+  name: string;
+  bytes: Uint8Array;
+  tDet: number;
+}
+
+/** Read the file, take its time stamp and detect the stars. */
+async function prepare(name: string, bytes: Uint8Array, params: JobParams): Promise<Prepared> {
+  const t0 = performance.now();
+  let img: Awaited<ReturnType<typeof decodeImage>>;
+  try {
+    img = await decodeImage(name, bytes);
+  } catch (e) {
+    throw new JobError("input", (e as Error).message);
+  }
+  const time = params.utc ? parseIso(`${params.utc}+00:00`) : undefined;
+  let ft: ReturnType<typeof frameTime>;
+  try {
+    ft = frameTime(name, bytes, { time, exposure_s: params.exposure ?? undefined, fits: img.fits });
+  } catch (e) {
+    throw new JobError("input", (e as Error).message);
+  }
+  // detection (max_time and parity do not affect it); the tiles of large frames go to parallel workers when the
+  // platform has them, as Python's process pool does
+  const pool = tilePool();
+  let det: Awaited<ReturnType<typeof detectFrameAsync>>;
+  try {
+    det = pool
+      ? await detectFrameAsync(img.gray, img.width, img.height, { fwhm: params.fwhm }, pool.run, pool.size)
+      : detectFrame(img.gray, img.width, img.height, { fwhm: params.fwhm });
+  } finally {
+    pool?.close();
+  }
+  const frame: Frame = { ...det, name, utc: ft.utc, exposure_s: ft.exposure_s };
+  return { frame, name, bytes, tDet: (performance.now() - t0) / 1000 };
+}
+
+/** result.json, display image, calibration.json, pairs.csv and panel of one frame and its calibration. */
+async function output(
+  p: Prepared,
+  result: CalibrationResult,
+  site: { lat: number; lon: number; elev: number },
+  timings: { detection_s: number; calibration_s: number; total_s: number },
+  opts: JobOptions,
+): Promise<JobOutput> {
+  const { frame, name, bytes } = p;
+  const disp = await displayJpeg(
+    name,
+    bytes,
+    frame.gray as Float32Array,
+    frame.width,
+    frame.height,
+    opts.displayPx ?? 4096,
+  );
+  const out = buildResult(frame, result, site, timings);
+  out.display_scale = disp.scale;
+  out.original_name = name;
+  const di = displayImage(frame.gray as Float32Array, frame.width, frame.height);
+  const thumbJpeg = await encodeJpeg(di.data, di.width, di.height, 1, 85);
+  const panel = calibrationPanelSvg(frame, result, site, {
+    imageHref: `data:image/jpeg;base64,${base64(thumbJpeg)}`,
+    title: `${name}   ${isoformat(frame.utc).slice(0, 19).replace("T", " ")} UTC`,
+  });
+  return { result: out, display: disp.jpeg, calibration: calibrationJson(result.model), pairs: pairsCsv(out), panel };
+}
+
+const asJobError = (e: unknown): JobError => {
+  if (e instanceof JobError) return e;
+  if (e instanceof CalibrationError) return new JobError("calibration", e.message);
+  return new JobError("internal", (e as Error)?.stack ?? String(e));
+};
+
 /** worker.main: the whole job. Progress lines go to `log`; errors are JobError with Python's kinds. */
 export async function runJob(
   name: string,
@@ -232,62 +305,75 @@ export async function runJob(
   const t0 = performance.now();
   try {
     log(`ascal ${VERSION}: reading ${name} and detecting stars`);
-    let img: Awaited<ReturnType<typeof decodeImage>>;
-    try {
-      img = await decodeImage(name, bytes);
-    } catch (e) {
-      throw new JobError("input", (e as Error).message);
-    }
+    const p = await prepare(name, bytes, params);
     const site = { lat: params.lat, lon: params.lon, elev: params.elev ?? 0.0 };
-    const time = params.utc ? parseIso(`${params.utc}+00:00`) : undefined;
-    let ft: ReturnType<typeof frameTime>;
-    try {
-      ft = frameTime(name, bytes, { time, exposure_s: params.exposure ?? undefined, fits: img.fits });
-    } catch (e) {
-      throw new JobError("input", (e as Error).message);
-    }
     const opt = { max_time: params.max_time || 40.0, parity: params.parity || "auto" } as const;
-    // detection (max_time and parity do not affect it); the tiles of large frames go to parallel workers when the
-    // platform has them, as Python's process pool does
-    const pool = tilePool();
-    let det: Awaited<ReturnType<typeof detectFrameAsync>>;
-    try {
-      det = pool
-        ? await detectFrameAsync(img.gray, img.width, img.height, { fwhm: params.fwhm }, pool.run, pool.size)
-        : detectFrame(img.gray, img.width, img.height, { fwhm: params.fwhm });
-    } finally {
-      pool?.close();
-    }
-    const frame: Frame = { ...det, name, utc: ft.utc, exposure_s: ft.exposure_s };
-    const tDet = (performance.now() - t0) / 1000;
-    log(`searching the camera pose (${frame.detections.x.length} detections, ${tDet.toFixed(1)} s)`);
+    log(`searching the camera pose (${p.frame.detections.x.length} detections, ${p.tDet.toFixed(1)} s)`);
     // budget for the search, detection excluded
-    const result = config.options(opt, () => calibrate([frame], site, { log, maxTime: opt.max_time }));
+    const result = config.options(opt, () => calibrate([p.frame], site, { log, maxTime: opt.max_time }));
+    const tCal = (performance.now() - t0) / 1000 - p.tDet;
+    log("preparing the layers and figures");
+    const timings = { detection_s: round2(p.tDet), calibration_s: round2(tCal), total_s: round2(p.tDet + tCal) };
+    const out = await output(p, result, site, timings, opts);
+    log(`done in ${((performance.now() - t0) / 1000).toFixed(1)} s`);
+    return out;
+  } catch (e) {
+    throw asJobError(e);
+  }
+}
+
+/**
+ * Several frames of one camera and site calibrated together (ascal.calibrate with a list of frames: the cascade on
+ * the frame with most detections, then one refinement over all of them). Each frame gets its own outputs with the
+ * common model and its own pairs. The site and the options are those of the first item.
+ */
+export async function runJointJob(
+  items: { name: string; bytes: Uint8Array; params: JobParams }[],
+  log: (line: string) => void,
+  opts: JobOptions = {},
+): Promise<JobOutput[]> {
+  const t0 = performance.now();
+  try {
+    const params = items[0].params;
+    const prepared: Prepared[] = [];
+    for (const it of items) {
+      log(`reading ${it.name} and detecting stars`);
+      const p = await prepare(it.name, it.bytes, it.params);
+      log(`  ${p.frame.detections.x.length} detections (${p.tDet.toFixed(1)} s)`);
+      prepared.push(p);
+    }
+    const w = prepared[0].frame.width;
+    const h = prepared[0].frame.height;
+    if (prepared.some((p) => p.frame.width !== w || p.frame.height !== h))
+      throw new JobError("input", "frames calibrated together must have the same size");
+    const site = { lat: params.lat, lon: params.lon, elev: params.elev ?? 0.0 };
+    const opt = { max_time: params.max_time || 40.0, parity: params.parity || "auto" } as const;
+    const tDet = prepared.reduce((a, p) => a + p.tDet, 0);
+    log(`searching the camera pose and fitting ${items.length} frames together`);
+    const frames = prepared.map((p) => p.frame);
+    const result = config.options(opt, () => calibrate(frames, site, { log, maxTime: opt.max_time }));
     const tCal = (performance.now() - t0) / 1000 - tDet;
     log("preparing the layers and figures");
-    const disp = await displayJpeg(
-      name,
-      bytes,
-      frame.gray as Float32Array,
-      frame.width,
-      frame.height,
-      opts.displayPx ?? 4096,
-    );
     const timings = { detection_s: round2(tDet), calibration_s: round2(tCal), total_s: round2(tDet + tCal) };
-    const out = buildResult(frame, result, site, timings);
-    out.display_scale = disp.scale;
-    out.original_name = name;
-    const di = displayImage(frame.gray as Float32Array, frame.width, frame.height);
-    const thumbJpeg = await encodeJpeg(di.data, di.width, di.height, 1, 85);
-    const panel = calibrationPanelSvg(frame, result, site, {
-      imageHref: `data:image/jpeg;base64,${base64(thumbJpeg)}`,
-      title: `${name}   ${isoformat(frame.utc).slice(0, 19).replace("T", " ")} UTC`,
-    });
+    const outs: JobOutput[] = [];
+    for (let i = 0; i < prepared.length; i++) {
+      const idx: number[] = [];
+      result.pairs.frame.forEach((f, k) => {
+        if (f === i) idx.push(k);
+      });
+      const own = new CalibrationResult(
+        result.model,
+        result.pairs.subset(idx),
+        Uint8Array.from(idx, (k) => result.inliers[k]),
+        result.info,
+      );
+      const out = await output(prepared[i], own, site, timings, opts);
+      out.result.joint = { n_frames: prepared.length, frames: prepared.map((p) => p.name), n_pairs: result.nInliers };
+      outs.push(out);
+    }
     log(`done in ${((performance.now() - t0) / 1000).toFixed(1)} s`);
-    return { result: out, display: disp.jpeg, calibration: calibrationJson(result.model), pairs: pairsCsv(out), panel };
+    return outs;
   } catch (e) {
-    if (e instanceof JobError) throw e;
-    if (e instanceof CalibrationError) throw new JobError("calibration", e.message);
-    throw new JobError("internal", (e as Error)?.stack ?? String(e));
+    throw asJobError(e);
   }
 }

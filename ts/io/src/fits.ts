@@ -13,9 +13,11 @@ const BLOCK = 2880;
 const F32_MAX = 3.4028234663852886e38;
 const f32 = Math.fround;
 
-type CardValue = string | number | boolean | null;
+export type CardValue = string | number | boolean | null;
 
 export interface FitsHdu {
+  /** offset of the first header card */
+  headerOffset: number;
   header: Map<string, CardValue>;
   dataOffset: number;
   shape: number[]; // numpy order (NAXISn ... NAXIS1)
@@ -30,7 +32,8 @@ export async function gunzipIfNeeded(bytes: Uint8Array): Promise<Uint8Array> {
   return new Uint8Array(await new Response(stream).arrayBuffer());
 }
 
-function parseValue(raw: string): CardValue {
+/** The value of a card (the text after "= "): quoted string, T/F, number, or the bare text. */
+export function parseValue(raw: string): CardValue {
   const s = raw.trimStart();
   if (s.startsWith("'")) {
     // quoted string with '' escapes; trailing spaces are not significant
@@ -89,7 +92,7 @@ export function parseHdus(bytes: Uint8Array): FitsHdu[] {
     const pcount = Number(header.get("PCOUNT") ?? 0);
     const nelem = naxis ? axes.reduce((a, b) => a * b, 1) : 0;
     const size = naxis ? (Math.abs(bitpix) / 8) * gcount * (pcount + nelem) : 0;
-    hdus.push({ header, dataOffset: q, shape: axes.slice().reverse(), bitpix, isTable });
+    hdus.push({ headerOffset: p, header, dataOffset: q, shape: axes.slice().reverse(), bitpix, isTable });
     p = q + Math.ceil(size / BLOCK) * BLOCK;
   }
   return hdus;
